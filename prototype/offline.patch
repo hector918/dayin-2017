@@ -1,0 +1,61 @@
+--- a/dolphin/model.py
++++ b/dolphin/model.py
+@@ -8,7 +8,6 @@
+ from typing import List, Tuple, Union, Optional, Dict, Any
+ 
+ import torch
+-import librosa
+ import numpy as np
+ import torch.nn as nn
+ import torch.nn.functional as F
+--- a/dolphin/transcribe.py
++++ b/dolphin/transcribe.py
+@@ -27,8 +27,6 @@
+ 
+ import torch
+ import torch.nn as nn
+-import modelscope
+-from modelscope.models.audio.funasr.model import GenericFunASR
+ 
+ from dolphin.audio import convert_audio
+ # from dolphin.model import DolphinSpeech2Text, TranscribeResult, TranscribeSegmentResult
+@@ -156,9 +154,10 @@
+     model_ckpt_file = model_dir / f"{model_name}.pt"
+     if model_ckpt_file.exists():
+         with open(model_ckpt_file, "rb") as f:
+-            model_bytes = f.read()
++            digest = hashlib.sha256()
++            for part in iter(lambda: f.read(1048576), b""): digest.update(part)
+ 
+-        if hashlib.sha256(model_bytes).hexdigest() == MODELS[model_name]["sha256"]:
++        if digest.hexdigest() == MODELS[model_name]["sha256"]:
+             download_model = False
+         else:
+             logger.warning("model SHA256 checksum mismatch, redownload model...")
+@@ -176,7 +175,7 @@
+ 
+     assert (model_dir / "train.yaml").exists(), "model config not found, please redownload model!"
+     with open(model_dir / "train.yaml") as f:
+-        configs = yaml.load(f, Loader=yaml.Loader)
++        configs = yaml.load(f, Loader=yaml.SafeLoader)
+         if configs["cmvn"] == "global_mvn":
+             configs["cmvn_conf"]["cmvn_file"] = str(model_dir / "feats_stats.npz")
+         else:
+@@ -188,7 +187,7 @@
+             configs["tokenizer_conf"]["bpe_path"] = str(model_dir / 'bpe.model')
+ 
+     model = init_speech_model(configs)
+-    state_dict = torch.load(model_dir / f"{model_name}.pt", map_location="cpu")
++    state_dict = torch.load(model_dir / f"{model_name}.pt", map_location="cpu", mmap=True, weights_only=True)
+     state_dict = convert_v1_state_dict(state_dict) if "normalize.mean" in state_dict else state_dict
+ 
+     # Handle context_module (hotword encoder) loading
+@@ -200,7 +199,7 @@
+         else:
+             non_context_state[k] = v
+ 
+-    model.load_state_dict(non_context_state)
++    model.load_state_dict(non_context_state, assign=True)
+ 
+     # Initialize and load context_module if present
+     if context_module_state and configs.get("context_module") == "cppn":

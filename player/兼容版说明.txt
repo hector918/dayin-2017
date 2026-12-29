@@ -1,0 +1,5 @@
+大音 · 乐器声音  32 位主程序测试增量包
+在原装“封装文件”的本地副本中先放好上一个双模型测试包，再把本包解压到同一目录，合并 base 和 small 子目录。保留原文件，启动 Dayin32.exe。主程序无需模型也可用方向键与回车听书。
+Dayin32.exe 应与 Release 并列，或旁边有 audio 目录。上下键选乐器，回车播放或停止，按住空格说话，F2 切换模型，Esc 取消。
+兼容路径共用上版的 int8.onnx、int8.bin、units.txt。x86 Windows 与 Windows 7 使用 worker32.exe 和 ort32.dll（ONNX Runtime 1.12.1，见 licenses32）。较新 x64 Windows 使用上版 worker.exe 和 onnxruntime.dll。
+测试环境有 VC++ 运行库。未在原生 Windows 7、真实光驱或实体音频设备验收。程序未签名，仅供测试。请勿直接改写出版物或制作学生发行盘。

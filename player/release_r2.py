@@ -1,0 +1,100 @@
+"""Build the three R2.4 variants in dists/ on the staging machine."""
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
+from hashlib import sha256
+from shutil import copyfile, copyfileobj
+import sys
+
+root = Path('dists')
+root.mkdir(exist_ok=True)
+core, offline, sample = [root/f'Dayin-R2.4-{name}.zip' for name in
+                         ('01-Core','02-Offline','03-Instruments')]
+original = Path(sys.argv[1] if len(sys.argv)>1 else '封装文件.zip')
+redistributables = {
+    'x86': ('16','38c9437e6e9ef1db2671b3f0c879febec08521bd2c23231199f626b69ae1c65e'),
+    'x64': ('17','cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b')
+}
+def digest(path):
+    h = sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda:f.read(1024*1024),b''):
+            h.update(block)
+    return h.hexdigest()
+
+def transfer(src, out, name, dest):
+    if any(part in ('', '.', '..') for part in dest.split('/')) or set(dest) & set(':\\'):
+        raise ValueError(dest)
+    with src.open(name) as f, out.open('Dayin/'+dest,'w') as g:
+        copyfileobj(f,g,1024*1024)
+
+archives = ['Dayin-Reader-Win10-x64.zip','Dayin-Reader-x86-update.zip']
+# Optional existing offline build supplies unchanged model and licence files.
+staged = Path('origin/Dayin')
+def from_stage(out,pattern):
+    for path in sorted(staged.glob(pattern)):
+        if path.is_file():
+            out.write(path,'Dayin/'+path.relative_to(staged).as_posix())
+
+with ZipFile(core,'w',ZIP_DEFLATED,compresslevel=6) as out:
+    for item in ['Dayin.exe','CheckBooks.exe']:
+        out.write('reader/'+item,'Dayin/'+item)
+    out.write('check32.exe','Dayin/support/check32.exe')
+    out.write('player/pugixml-LICENSE.md','Dayin/pugixml-LICENSE.md')
+    out.writestr('Dayin/data/',b'')
+    for source, dest in [('R2.txt','README.txt'),('Publisher.txt','Publisher.txt'),('R2Check.cmd','Check.cmd')]:
+        data = (Path('player')/source).read_text(encoding='utf-8-sig').replace('\n','\r\n')
+        out.writestr('Dayin/'+dest,data.encode('ascii' if dest.endswith('.cmd') else 'utf-8-sig'))
+    if staged.is_dir():
+        from_stage(out,'*-LICENSE.txt')
+    else:
+        with ZipFile(archives[0]) as src:
+            for name in src.namelist():
+                if name.endswith('-LICENSE.txt'):transfer(src,out,name,name)
+
+copyfile(core,offline)
+with ZipFile(offline,'a',ZIP_DEFLATED,compresslevel=1) as out:
+    if staged.is_dir():
+        for folder in ('base','small','licenses32'):
+            from_stage(out,folder+'/**/*')
+    else:
+        for archive in archives:
+            with ZipFile(archive) as src:
+                for name in src.namelist():
+                    if not name.endswith('/') and name.startswith(('base/','small/','licenses32/')):
+                        transfer(src,out,name,name)
+    sources=[]
+    for arch,(v,expected) in redistributables.items():
+        path=Path('runtime')/f'VC_redist.{arch}.exe'
+        if digest(path)!=expected:raise ValueError(path)
+        out.write(path,'Dayin/'+path.as_posix(),compress_type=ZIP_STORED)
+        sources.append(f'https://aka.ms/vs/{v}/release/vc_redist.{arch}.exe\r\nSHA256 {expected}')
+    out.writestr('Dayin/runtime/sources.txt','\r\n'.join(sources))
+
+copyfile(offline,sample)
+prefix='封装文件/Release/data/'
+with ZipFile(original) as src,ZipFile(sample,'a',ZIP_STORED) as out:
+    for name in src.namelist():
+        if name.startswith(prefix) and not name.endswith('/'):
+            transfer(src,out,name,'Release/data/'+name[len(prefix):])
+
+checksums=[]
+previous={}
+for path in [core,offline,sample]:
+    with ZipFile(path) as z:
+        names=[n.lower() for n in z.namelist()]
+        assert len(set(names))==len(names) and z.testzip() is None
+        assert sum(n.endswith('.mp3') for n in names)==(75 if path==sample else 0)
+        assert sum(n.endswith('.opf') for n in names)==int(path==sample)
+        assert not any(n.endswith('.wav') or 'test.exe' in n for n in names)
+        if path==core:
+            assert not any(n.startswith(('dayin/base/','dayin/small/','dayin/runtime/')) for n in names)
+        else:
+            for model in ('base','small'):
+                for item in 'worker.exe worker32.exe ort32.dll onnxruntime.dll int8.bin int8.onnx units.txt'.split():
+                    assert z.getinfo('Dayin/'+model+'/'+item).file_size
+        items={i.filename:(i.CRC,i.file_size) for i in z.infolist()}
+        assert previous.items()<=items.items()
+        previous=items
+        print(path,len(items),path.stat().st_size,'unpacked',sum(i.file_size for i in z.infolist()))
+    checksums.append(digest(path)+'  '+path.name+'\n')
+(root/'SHA256.txt').write_text(''.join(checksums),encoding='ascii')

@@ -1,0 +1,12 @@
+#define MA_NO_WASAPI
+#define MA_NO_DSOUND
+#define MA_NO_FLAC
+#define MA_NO_ENCODING
+#define MA_NO_GENERATION
+#define MA_NO_NODE_GRAPH
+#define MA_NO_ENGINE
+#define MA_NO_RESOURCE_MANAGER
+#define MA_NO_EXTRA_NODES
+#define MA_NO_VORBIS
+#define MA_NO_NULL
+#include "miniaudio.h"
