@@ -41,3 +41,10 @@ bash player/build-reader.sh
 测试目录放入 braille 组件后会验证中文转换和 20 方翻页。测试 40 方硬件回传时仅在隔离目录中使用 i686 MinGW-w64 将 mock-display.cpp 编为名为 StarLibDriver.dll 的测试 DLL，并设置 DAYIN_MOCK_DISPLAY=1。测试也会启动一个没有窗口的模拟进程，快进超时计时，验证返回及直连恢复。请勿替换正式目录中的驱动。
 
 内部打包需要原版封装文件和 liblouis_3.24.0.orig.tar.gz。release_r2.py 从原包按哈希核对并读取文星驱动，输出三个 ZIP、校验文件和配套开源代码。动态提示依赖本地中文 SAPI。旧目录与教材在授权的本地环境中管理。
+
+### 出版方测试包 R2.8 P1
+
+在构建机项目根目录执行以下命令，读取 dists 中已校验的 R2.8 包，输出到 publisher。主程序和模型沿用原包。独立的 32 位反馈工具只查询系统、文件和音频格式，在桌面或临时目录生成中文反馈表。传入 --quiet 时只写临时目录，不启动记事本。操作说明见 player/PublisherTest.txt。
+
+    i686-w64-mingw32-gcc -static -O2 -s -municode -mwindows -Wall -Wextra lab/feedback.c -lwinmm -lshell32 -o feedback.exe
+    python3 player/publisher_test.py
