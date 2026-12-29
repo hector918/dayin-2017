@@ -99,7 +99,7 @@ struct Translator {
         int n=int(s.size()),len=n*16+64;
         std::vector<wchar_t> buf(len);
         if(!convert("./zhcn-cbs.ctb",s.c_str(),&n,buf.data(),&len,nullptr,nullptr,nullptr,nullptr,nullptr,4)
-           ||n!=int(s.size())||len<0||len>int(buf.size()))return false;
+           ||n!=int(s.size())||len<=0||len>int(buf.size()))return false;
         for(int i=0;i<len;++i)out.cells.push_back(BYTE(buf[i]&255));
         return true;
     }

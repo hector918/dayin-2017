@@ -268,11 +268,11 @@
         case PluginInfo:pluginInfo();break;
         case OriginalDots:{
             remember(L"OriginalDots",!pref(L"OriginalDots",1));
-            if(display.process){int mode=displayMode;displayMode=0;setDisplay(mode);}
+            if(display.process)setDisplay(displayMode,false);
             checkMenus();break;
         }
         case Legacy:legacyReader();break;
-        case About:MessageBoxW(owner(),L"大音无障碍学习软件 R2.7\n视障学生声音场景融合出版工程\n离线阅读及语音查找",L"关于",MB_OK);break;
+        case About:MessageBoxW(owner(),L"大音无障碍学习软件 R2.8\n视障学生声音场景融合出版工程\n离线阅读及语音查找",L"关于",MB_OK);break;
         case ShowPdf:publicationHelp();break;
         case Open:choose();break;
         case PickFolder:openFolder();break;

@@ -147,7 +147,7 @@
         int i=segment;
         const auto& clips=publication.clips;
         if(playing||pausedFull)
-            while(i>publication.entries[current].first&&i>0&&clips[i-1].file==clips[i].file&&clips[i-1].end==clips[i].begin)--i;
+            while(i>publication.entries[current].first&&i>0&&daisy::contiguous(clips[i-1],clips[i]))--i;
         return i;
     }
     bool canSeek(){

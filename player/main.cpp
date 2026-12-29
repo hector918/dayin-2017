@@ -63,7 +63,7 @@ struct Reader {
         runEnd=index+1;
         // Keep one decoder for adjacent intervals to avoid gaps at paragraph boundaries.
         while(runEnd<e.last&&(full||(c.par&&clips[runEnd].par==c.par))&&
-              clips[runEnd-1].end>0&&clips[runEnd].file==c.file&&clips[runEnd].begin==clips[runEnd-1].end)++runEnd;
+              daisy::contiguous(clips[runEnd-1],clips[runEnd]))++runEnd;
         auto end=ULONGLONG(clips[runEnd-1].end);
         auto begin=ULONGLONG(c.begin);
         if(frame>begin&&(!end||frame<end))begin=frame;
@@ -89,6 +89,11 @@ struct Reader {
         TreeView_EnsureVisible(list,nodes[current]);
         syncing=false;
         startClip(part>=0?part:publication.entries[current].first,full,frame);
+    }
+    bool coveredByRun(int next)const{
+        auto& clips=publication.clips;
+        return segment>=0&&next>=runEnd&&clips[next].sharedWith>=0&&
+               (clips[next].sharedWith==segment||clips[next].sharedWith==clips[segment].sharedWith);
     }
     void tick(){
         accessibleTick();pollBackground();
@@ -116,37 +121,47 @@ struct Reader {
             if(pendingSection>=0){afterTitle();return;}
             if(bad){say(L"录音不完整。左右键换一首。",CueBroken);}
             else if(dynamic()&&!playing&&segment>=0){
-                auto& clips=publication.clips;
+                const auto& clips=publication.clips;
                 int limit=publication.entries[current].last;
-                while(runEnd<limit&&clips[runEnd].file.empty())++runEnd;
-                if(runEnd<limit&&clips[segment].par&&clips[runEnd].par==clips[segment].par){
-                    startClip(runEnd,false);return;
+                int next=runEnd;
+                while(next<limit&&(clips[next].file.empty()||coveredByRun(next)))++next;
+                if(next<limit&&clips[segment].par&&clips[next].par==clips[segment].par){
+                    bool welcome=welcomePending;
+                    startClip(next,false);welcomePending=welcome;return;
+                }
+                if(welcomePending){
+                    welcomePending=false;
+                    if(greeting.empty())cue(CueWelcome);else narrate(greeting,CueWelcome);
                 }
             }
-            else if(dynamic()&&playing&&runEnd<publication.entries[current].last){
-                int end=publication.entries[current].last;
-                while(runEnd<end&&publication.clips[runEnd].file.empty())++runEnd;
-                if(runEnd<end){startClip(runEnd,true);return;}
-                playing=false;say(L"后续片段缺失。",CueMissing);
+            else if(dynamic()&&playing&&!publication.loose){
+                auto& clips=publication.clips;
+                bool missing=false;
+                for(int i=current;i<size()&&(i==current||continuous);++i){
+                    auto& entry=publication.entries[i];
+                    if(entry.first<0)continue;
+                    int next=i==current?runEnd:entry.first;
+                    while(next<entry.last&&(clips[next].file.empty()||coveredByRun(next))){
+                        missing|=clips[next].file.empty();++next;
+                    }
+                    if(next<entry.last){select(i,true,next);return;}
+                }
+                if(missing)say(L"后续片段缺失。",CueMissing);
+                else say(L"播放结束。",CueFinish);
             }
-            else if(playing&&continuous&&current+1<size()){
-                int i=current+1;
-                while(i<size()&&publication.entries[i].first<0)++i;
-                if(i<size()){select(i,true);return;}
-                say(L"播放结束。",CueFinish);
-            }
+            else if(playing&&continuous&&current+1<size()){select(current+1,true);return;}
             else if(playing&&continuous&&publication.loose&&std::find(paths.begin(),paths.end(),publication.source)!=paths.end()){
                 changeTrack(1);
             }
             else if(playing)say(L"播放结束。",CueFinish);
-            else if(welcomePending){welcomePending=false;if(greeting.empty())cue(CueWelcome);else narrate(greeting,CueWelcome);}
             playing=false;
         }
     }
     void paragraph(int step){
         if(publication.loose){changeTrack(step);return;}
         // Reader title navigation stays in this book. The cover changes books.
-        for(int i=current+step;i>=0&&i<size();i+=step){
+        int row=pendingSection>=0?pendingSection:current;
+        for(int i=row+step;i>=0&&i<size();i+=step){
             if(publication.entries[i].first>=0){select(i,true);return;}
         }
         if(step<0||continuous){
@@ -254,7 +269,7 @@ struct Reader {
         window=w;
         makeView(w);
         auto mode=pref(L"Display",0);
-        if(mode==1||mode==20||mode==40||mode==2)setDisplay(int(mode));
+        if(mode==1||mode==20||mode==40||mode==2)setDisplay(int(mode),false);
         int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
         W path=argc>1?argv[1]:L"";
         if(argv)LocalFree(argv);

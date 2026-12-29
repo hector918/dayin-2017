@@ -14,7 +14,10 @@ namespace daisy {
 using W=std::wstring;
 using Node=pugi::xml_node;
 using Frame=long long;
-struct Clip { W file,text; Frame begin,end; W anchor; W image{},alt{},textId{};size_t par=0; bool hasBegin=false; };
+struct Clip { W file,text; Frame begin,end; W anchor; W image{},alt{},textId{};size_t par=0; bool hasBegin=false; int sharedWith=-1; };
+inline bool contiguous(const Clip& a,const Clip& b){
+    return !a.file.empty()&&a.file==b.file&&a.end>0&&a.end==b.begin&&b.sharedWith<0;
+}
 struct Entry { W title,key; int parent; unsigned depth; int first=-1,last=-1; };
 struct Book { W source, title,uid,announcement; bool loose=false,legacy=false; int skipped=0; std::vector<Entry> entries; std::vector<Clip> clips; };
 struct Error:std::runtime_error { Error():runtime_error("Invalid publication"){} };
@@ -327,27 +330,36 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
         });
         // Infer only shared boundaries within this SMIL. Zero end means EOF.
         // Keep the original indices for nav points, highlights and bookmarks.
-        int last=-1;
+        int last=-1,sharedStart=-1;
         for(int i=start;i<int(book.clips.size());++i){
             auto& c=book.clips[i];
-            if(c.file.empty()){last=-1;continue;}
-            if(last>=0&&book.clips[last].file==c.file){
-                auto& prev=book.clips[last];
-                if(!prev.end&&c.hasBegin&&c.begin>prev.begin)prev.end=c.begin;
+            if(c.file.empty()){last=sharedStart=-1;continue;}
+            if(last<0||book.clips[last].file!=c.file){last=sharedStart=i;continue;}
+            auto& prev=book.clips[last];
+            // A shared reference can start at zero for manual replay. Validate
+            // an inferred end against the original start of the entire group.
+            Frame groupBegin=book.clips[sharedStart].begin;
+            if(!c.hasBegin&&!prev.end&&(!c.end||c.end>groupBegin)){
+                // Each par keeps its own text, bookmark and selectable audio.
+                // Only automatic playback skips already covered references.
+                if(issues)issues->report(L"同一录音缺少分界时间，按共享录音播放",c.anchor);
+                c.sharedWith=sharedStart;
+                if(c.end){
+                    for(int j=sharedStart;j<i;++j)book.clips[j].end=c.end;
+                    sharedStart=i;
+                }
+            }else{
                 if(!c.hasBegin){
                     if(prev.end&&(!c.end||c.end>prev.end))c.begin=prev.end;
-                    else{
-                        if(issues)issues->report(L"同一录音缺少分界时间，无法单独定位",c.anchor);
-                        if(!prev.end&&c.end>prev.begin)prev.end=c.end;
-                        if(!prev.end&&prev.par!=c.par&&!c.text.empty()&&prev.text.size()+c.text.size()<8192){
-                            charge(2*(c.text.size()+1));
-                            prev.text+=L" "+c.text;
-                            c.par=prev.par;
-                        }
-                        c.file.clear();
-                        continue;
+                    else if(issues)issues->report(L"相邻录音时间冲突，按文件开头播放",c.anchor);
+                }else if(!prev.end){
+                    if(c.begin>groupBegin){
+                        for(int j=sharedStart;j<i;++j)book.clips[j].end=c.begin;
+                    }else if(issues&&c.begin<groupBegin){
+                        issues->report(L"相邻录音时间倒序，保留原始起点",c.anchor);
                     }
                 }
+                sharedStart=i;
             }
             last=i;
         }

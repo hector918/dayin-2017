@@ -1,4 +1,4 @@
-"""Build the three R2.7 variants in dists/ on the staging machine."""
+"""Build the three R2.8 variants in dists/ on the staging machine."""
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 from hashlib import sha256
@@ -7,7 +7,7 @@ import sys
 
 root = Path('dists')
 root.mkdir(exist_ok=True)
-core, offline, sample = [root/f'Dayin-R2.7-{name}.zip' for name in
+core, offline, sample = [root/f'Dayin-R2.8-{name}.zip' for name in
                          ('01-Core','02-Offline','03-Instruments')]
 original = Path(sys.argv[1] if len(sys.argv)>1 else '封装文件.zip')
 redistributables = {

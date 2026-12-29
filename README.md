@@ -34,10 +34,10 @@ bash player/build-reader.sh
 
 主程序以兼容 Windows 7、10、11 为目标。已在 Windows 10 虚拟机进行功能回归，原生 Windows 7、11 和实体辅助设备仍待验收。第三方组件的许可见各自的源码及许可文件。
 
-### R2.7 回归
+### R2.8 回归
 
-在隔离测试目录中运行 reader-test.exe。可选图文用例使用 test.bmp。在含 voice.wav 和 tempo.wav 的测试工作目录执行 player/sample-test.ps1，生成两标题 NCC 用例。覆盖跨标题切换、一个 par 多条音频、缺时码、同一 sent 多个 par 和旧书签导入。连续录音缺少分界时不能精确分句，请按 CheckBooks 的报告补齐配书时码。放入授权的 legacy 目录后验证原版 8 个注册项、中文点阵和强制退出后的备用翻译。
+在隔离测试目录中运行 reader-test.exe。可选图文用例使用 test.bmp。在含 voice.wav 和 tempo.wav 的测试工作目录执行 player/sample-test.ps1，生成三标题 NCC 用例。覆盖报书名时的标题切换、首次操作提示、共享音频标题的保留与连播去重、快退边界、一个 par 多条音频、缺时码、同一 sent 多个 par 和旧书签导入。连续录音缺少分界时不能精确分句，请按 CheckBooks 的报告补齐配书时码。放入授权的 legacy 目录后验证原版 8 个注册项、中文点阵和强制退出后的备用翻译。
 
-测试目录放入 braille 组件后会验证中文转换和 20 方翻页。测试 40 方硬件回传时仅在隔离目录中使用 i686 MinGW-w64 将 mock-display.cpp 编为名为 StarLibDriver.dll 的测试 DLL，并设置 DAYIN_MOCK_DISPLAY=1。请勿替换正式目录中的驱动。
+测试目录放入 braille 组件后会验证中文转换和 20 方翻页。测试 40 方硬件回传时仅在隔离目录中使用 i686 MinGW-w64 将 mock-display.cpp 编为名为 StarLibDriver.dll 的测试 DLL，并设置 DAYIN_MOCK_DISPLAY=1。测试也会启动一个没有窗口的模拟进程，快进超时计时，验证返回及直连恢复。请勿替换正式目录中的驱动。
 
 内部打包需要原版封装文件和 liblouis_3.24.0.orig.tar.gz。release_r2.py 从原包按哈希核对并读取文星驱动，输出三个 ZIP、校验文件和配套开源代码。动态提示依赖本地中文 SAPI。旧目录与教材在授权的本地环境中管理。

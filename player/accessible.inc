@@ -28,14 +28,14 @@
         }
         MessageBoxW(owner(),status.c_str(),L"插件状态",MB_OK);
     }
-    void setDisplay(int mode){
+    void setDisplay(int mode,bool user=true){
         if(mode==1&&legacyProcess){say(L"请先关闭原配阅读器。");return;}
-        if(displayMode==mode)mode=0;
+        if(user&&displayMode==mode)mode=0;
+        if(user)remember(L"Display",mode);
         display.close();dots.reset();lastLine.clear();
         bool failed=mode&&mode!=2&&!openDisplay(mode,pref(L"OriginalDots",1));
         if(failed)mode=2;
         displayMode=mode;tactile=mode!=0;
-        remember(L"Display",mode);
         layout();checkMenus();SetWindowTextW(line,L"");
         if(tactile)follow();
         if(IsWindowVisible(window))SetFocus(tactile?line:body);
@@ -63,25 +63,94 @@
     Background<illustrations::Image> loader;
     illustrations::Image picture;
     Handle legacyProcess;
-    void accessibleTick(){
-        if(legacyProcess&&WaitForSingleObject(legacyProcess.get(),0)==WAIT_OBJECT_0){
-            legacyProcess.reset();
-            if(displayMode==1){
-                displayMode=0;setDisplay(1);
+    ULONGLONG legacyCheck=0,legacyDeadline=0;
+    bool legacyReady=false,legacyClosing=false,legacyFailed=false,legacyShown=false;
+    struct LegacyWindows {
+        DWORD pid;
+        HWND main=nullptr,dialog=nullptr;
+        static BOOL CALLBACK collect(HWND w,LPARAM param){
+            auto& state=*reinterpret_cast<LegacyWindows*>(param);
+            DWORD id=0;GetWindowThreadProcessId(w,&id);
+            if(id!=state.pid)return TRUE;
+            wchar_t cls[64]{};GetClassNameW(w,cls,64);
+            if(!wcscmp(cls,L"#32770")){
+                if(IsWindowVisible(w))state.dialog=w;
+            }else if(!GetWindow(w,GW_OWNER)&&GetWindowTextLengthW(w)>0&&
+                     !(GetWindowLongW(w,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)){
+                if(!state.main||IsWindowVisible(w))state.main=w;
             }
-            if(IsWindowVisible(window))SetFocus(list);
+            return TRUE;
         }
+    };
+    LegacyWindows legacyWindows(){
+        LegacyWindows found{GetProcessId(legacyProcess.get())};
+        EnumWindows(LegacyWindows::collect,reinterpret_cast<LPARAM>(&found));
+        return found;
+    }
+    void watchLegacy(HANDLE process){
+        legacyProcess.reset(process);
+        legacyReady=legacyClosing=legacyFailed=legacyShown=false;
+        legacyCheck=0;legacyDeadline=GetTickCount64()+20000;
+        ModifyMenuW(GetMenu(window),Legacy,MF_BYCOMMAND|MF_STRING,Legacy,L"关闭原配阅读器并返回");
+    }
+    void closeLegacy(bool failed,ULONGLONG now){
+        if(!legacyProcess||legacyClosing)return;
+        auto found=legacyWindows();
+        legacyClosing=true;legacyFailed=failed;
+        legacyDeadline=now+3000;
+        if(found.dialog)PostMessageW(found.dialog,WM_CLOSE,0,0);
+        if(found.main)PostMessageW(found.main,WM_CLOSE,0,0);
+    }
+    void monitorLegacy(ULONGLONG now){
+        if(!legacyProcess||now<legacyCheck)return;
+        legacyCheck=now+500;
+        if(WaitForSingleObject(legacyProcess.get(),0)==WAIT_OBJECT_0){
+            legacyProcess.reset();
+            ModifyMenuW(GetMenu(window),Legacy,MF_BYCOMMAND|MF_STRING,Legacy,L"使用原配阅读器…");
+            if(displayMode==1)setDisplay(1,false);
+            if(IsWindowVisible(window)){SetForegroundWindow(window);SetFocus(list);}
+            if(legacyFailed||(!legacyReady&&!legacyClosing))say(L"原配阅读器未能正常运行，已返回。",CueProblem);
+            return;
+        }
+        if(legacyClosing){
+            if(now<legacyDeadline)return;
+            // Only this instance's process handle. Never discard an active
+            // reader's unsaved changes without asking.
+            legacyCheck=~ULONGLONG(0);
+            bool force=!legacyReady||MessageBoxW(window,L"原配阅读器未响应。强制关闭可能丢失未保存的书签。是否关闭？",
+                L"返回阅读",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES;
+            legacyCheck=0;
+            if(force&&TerminateProcess(legacyProcess.get(),1)){legacyDeadline=now+3000;return;}
+            legacyClosing=false;legacyDeadline=now+20000;
+            return;
+        }
+        auto found=legacyWindows();
+        if(found.main&&IsWindowVisible(found.main)&&!IsHungAppWindow(found.main)){
+            legacyReady=true;legacyDeadline=now+20000;
+            return;
+        }
+        if(!legacyReady&&!legacyShown&&found.main&&!IsWindowVisible(found.main)&&
+           !found.dialog&&now+15000>=legacyDeadline){
+            ShowWindowAsync(found.main,SW_SHOWNORMAL);legacyShown=true;
+        }
+        if(now>=legacyDeadline)closeLegacy(true,now);
+    }
+    void fallbackText(){
+        W text=lastLine;
+        setDisplay(2,false);
+        if(!text.empty())sendText(text);
+        say(L"点显或盲文转换失败，已暂时切换为当前文字。",CueProblem);
+    }
+    void accessibleTick(){
+        monitorLegacy(GetTickCount64());
         if(!display.tick()){
             if(originalActive&&openDisplay(displayMode,false)){
                 display.set(lastLine);
                 say(L"原版点显插件不可用，已切换通用盲文。",CueProblem);
-            }else{
-                setDisplay(2);
-                say(L"点显连接失败，请检查驱动和翻译表。已切换为当前文字。",CueProblem);
-            }
+            }else fallbackText();
         }
         if(auto* v=display.view.get()){
-            if(InterlockedExchange(&v->error,0))say(L"盲文转换失败。",CueProblem);
+            if(InterlockedExchange(&v->error,0)){fallbackText();return;}
             if(InterlockedCompareExchange(&v->output,0,0)){
                 W cells;
                 for(int i=0;i<(displayMode==20?20:40);++i)cells+=wchar_t(0x2800+v->page[i]);
@@ -131,8 +200,8 @@
     }
     void toggleBraille(){setDisplay(2);}
     void legacyReader(){
+        if(legacyProcess){closeLegacy(false,GetTickCount64());return;}
         if(!dynamic()||publication.loose){say(L"请先打开 DAISY 教材。");return;}
-        if(legacyProcess){say(L"原配阅读器已经打开。");return;}
         W bundled=root+L"daisy\\MSIDE.exe";
         wchar_t path[MAX_PATH]{};
         OPENFILENAMEW dialog{};dialog.lStructSize=sizeof dialog;dialog.hwndOwner=window;
@@ -151,12 +220,13 @@
         stop();save();
         W cmd=L"\""+exe+L"\" \""+publication.source+L"\"";
         STARTUPINFOW si{};si.cb=sizeof si;PROCESS_INFORMATION pi{};
+        si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_SHOWNORMAL;
         if(displayMode==1)display.close();
         if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)){
-            if(displayMode==1){displayMode=0;setDisplay(1);}
+            if(displayMode==1)setDisplay(1,false);
             MessageBoxW(window,L"原版程序未能启动，请检查原配驱动和运行库。",L"点显器",MB_OK);return;
         }
-        legacyProcess.reset(pi.hProcess);CloseHandle(pi.hThread);
+        watchLegacy(pi.hProcess);CloseHandle(pi.hThread);
     }
     void publicationHelp(){
         for(auto sub:{L"readme.pdf",L"Release\\readme.pdf"}){

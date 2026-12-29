@@ -5,6 +5,7 @@
 #include <cstdio>
 int wmain(int argc,wchar_t** argv){
     setbuf(stdout,nullptr);
+    if(argc==2&&!wcscmp(argv[1],L"--no-window")){Sleep(60000);return 0;}
     if(argc==3){
         auto h=(HANDLE)(uintptr_t)_wcstoui64(argv[2],nullptr,10);
         if(!wcscmp(argv[1],L"--dayin-braille"))return brl::child(h);
@@ -163,15 +164,47 @@ int wmain(int argc,wchar_t** argv){
     assert(r.index&&r.index->find(L"搜索曲目笛").row==0);
     puts("zero frame pause, spoken directory, queue and cancellation OK");
     if(daisy::plainFile(r.root+L"sample\\ncc.html")){
+        if(daisy::plainFile(r.root+L"sample\\conflict\\ncc.html")){
+            daisy::Issues reports;
+            auto bad=daisy::load(r.root+L"sample\\conflict\\ncc.html",nullptr,&reports);
+            assert(reports.total>=2&&bad.clips.size()==3);
+            assert(bad.clips[0].begin==44100&&!bad.clips[0].end);
+            for(auto& part:bad.clips)assert(!part.end||part.end>part.begin);
+            puts("Conflicting shared boundaries never invert range OK");
+        }
         auto demo=daisy::load(r.root+L"sample\\ncc.html");
         auto& c=demo.clips;
         assert(c.size()==7&&c[0].par&&c[0].par!=c[1].par&&c[1].par==c[2].par);
         assert(c[0].end==44100&&c[1].begin==44100&&c[2].begin==88200);
-        assert(!c[5].file.empty()&&c[6].file.empty());
+        assert(!c[5].file.empty()&&c[6].file==c[5].file&&c[6].sharedWith==5);
+        assert(c[6].text==L"five"&&c[5].text==L"four"&&!daisy::contiguous(c[5],c[6]));
+        daisy::studentView(demo);assert(demo.entries.size()==3);
         r.install(demo,0);
+        auto finish=[&]{
+            assert(r.playback.process&&TerminateProcess(r.playback.process.get(),0));
+            assert(WaitForSingleObject(r.playback.process.get(),2000)==WAIT_OBJECT_0);
+            r.tick();
+        };
+        r.select(0,false,3);r.greeting.clear();r.prompts=true;r.welcomePending=true;
+        finish();assert(r.segment==4&&r.welcomePending);
+        finish();assert(!r.welcomePending&&r.prompt.view&&r.prompt.view->cue==CueWelcome);
+        r.select(0);r.pendingSection=1;r.pendingPart=5;r.paragraph(1);
+        assert(r.current==2&&r.segment==6&&r.playback.view->begin==0);
+        r.select(1,true);r.continuous=true;finish();assert(!r.playback.process);
+        r.action(Next);assert(r.segment==6&&r.playback.view->begin==0);
+        r.select(0);
+        auto& parts=r.publication.clips;
+        auto backup=parts[0];
+        parts[0].end=0;parts[1].begin=0;
+        r.select(0,true,1);assert(r.rangeStart()==1);
+        parts[0]=backup;parts[1].begin=44100;
+        assert(r.rangeStart()==0);
+        r.select(0);
+        puts("Shared audio title, pending navigation and multi-file welcome OK");
         r.paragraph(-1);assert(r.segment==0);
         r.paragraph(1);assert(r.segment==5);
-        r.continuous=false;r.paragraph(1);assert(r.segment==5);
+        r.paragraph(1);assert(r.segment==6);
+        r.continuous=false;r.paragraph(1);assert(r.segment==6);
         r.continuous=true;r.paragraph(1);assert(r.segment==0);
         r.paragraph(1);assert(r.segment==5);
         r.action(Previous);assert(r.segment==3);
@@ -213,10 +246,29 @@ int wmain(int argc,wchar_t** argv){
         r.action(DotNext);wait([&]{return check(20,3,0);});
         r.action(DotPrev);wait([&]{return check(20,1,1);});
         r.display.set(L"");wait([&]{return check(20,0,0);});
+        r.sendText(L"盲文备用测试");
+        InterlockedExchange(&r.display.view->error,1);r.accessibleTick();
+        wchar_t fallback[64]{};GetWindowTextW(r.line,fallback,64);
+        assert(r.displayMode==2&&r.pref(L"Display",0)==20&&std::wstring(fallback)==L"盲文备用测试");
+        puts("Translation error preserves preferred mode and text OK");
         if(GetEnvironmentVariableW(L"DAYIN_MOCK_DISPLAY",nullptr,0)){
             r.setDisplay(1);r.display.set(std::wstring(40,L'A')+L"B",true);
             wait([&]{return check(40,3,0);});
             puts("40-cell mock driver output and hardware page key OK");
+            r.display.close();
+            STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+            wchar_t exe[MAX_PATH]{};GetModuleFileNameW(nullptr,exe,MAX_PATH);
+            std::wstring cmd=L"\""+std::wstring(exe)+L"\" --no-window";
+            assert(CreateProcessW(exe,cmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi));
+            CloseHandle(pi.hThread);r.watchLegacy(pi.hProcess);
+            r.monitorLegacy(r.legacyDeadline);
+            assert(r.legacyClosing);
+            r.monitorLegacy(r.legacyDeadline);
+            assert(WaitForSingleObject(r.legacyProcess.get(),2000)==WAIT_OBJECT_0);
+            r.legacyCheck=0;r.accessibleTick();
+            wait([&]{return !r.legacyProcess&&r.display.view&&r.display.view->ready;});
+            assert(r.displayMode==1&&r.pref(L"Display",0)==1);
+            puts("Legacy startup timeout, return and driver reconnect OK");
         }
         r.setDisplay(0);
     }
