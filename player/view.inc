@@ -1,7 +1,7 @@
     std::vector<HTREEITEM> nodes;
     HWND bar[8]{},tab{},tip{};
     int point=14, dpi=96,shown=-1;
-    bool syncing=false,rich=false,night=false,prompts=true,continuous=false,sidebar=true;
+    bool syncing=false,rich=false,night=false,prompts=true,continuous=false,continuousChosen=false,sidebar=true;
     HKEY prefs=nullptr;
     W identity;
     std::vector<CHARRANGE> ranges;
@@ -13,6 +13,25 @@
         SendMessageW(status,SB_SETTEXTW,0,(LPARAM)s);
         NotifyWinEvent(EVENT_OBJECT_NAMECHANGE,status,OBJID_CLIENT,CHILDID_SELF);
         if(id)cue(id);
+    }
+    int voiceRate=0,voiceVolume=90;
+    void narrate(const W& phrase,int fallback=0,bool force=false){
+        say(phrase.c_str());
+        if(!phrase.empty()&&(force||prompts)&&!recording){
+            if(!prompt.speak(phrase,voiceRate,voiceVolume,fallback)&&fallback)cue(fallback,true);
+        }
+    }
+    W directoryText(){
+        if(!dynamic())return L"请先打开教材。";
+        int parent=publication.entries[current].parent;
+        if(current+1<size()&&publication.entries[current+1].parent==current)parent=current;
+        W result=parent<0?L"目录。":publication.entries[parent].title+L"包含。";
+        int total=0;
+        for(auto& e:publication.entries)if(e.parent==parent){
+            if(++total>12||result.size()>210){result+=L"还有更多。";break;}
+            result+=e.title.substr(0,36)+L"。";
+        }
+        return result;
     }
     void info(){
         if(!dynamic())return;
@@ -38,13 +57,17 @@
         const auto& c=publication.clips[part];
         return keyFor(publication.entries[row].title+L"\n"+c.anchor+L"\n"+c.text,L"");
     }
+    int markSlot=1;
+    W place(bool mark)const{
+        return identity+(mark?W(L".bookmark2")+(markSlot==1?W{}:L"."+std::to_wstring(markSlot)):W(L".resume2"));
+    }
     bool save(bool mark=false){
         if(!prefs||!dynamic()||segment<0||identity.empty()||pendingSection>=0)return false;
-        W key=identity+(mark?L".bookmark2":L".resume2"),value=locationKey(current,segment);
+        W key=place(mark),value=locationKey(current,segment);
         return RegSetValueExW(prefs,key.c_str(),0,REG_SZ,(BYTE*)value.c_str(),DWORD((value.size()+1)*sizeof(wchar_t)))==ERROR_SUCCESS;
     }
     bool locate(bool mark,int& row,int& part){
-        W target=prefText((identity+(mark?L".bookmark2":L".resume2")).c_str());
+        W target=prefText((place(mark)).c_str());
         if(target.empty())return false;
         for(int i=0;i<size();++i){
             auto& e=publication.entries[i];
@@ -60,7 +83,7 @@
         select(row,true,part);return true;
     }
     void checkMenus(){
-        for(auto pair:{std::pair<int,bool>{ShowTree,sidebar},{Contrast,night},{Voice,prompts},{Continuous,continuous}})
+        for(auto pair:{std::pair<int,bool>{Braille,tactile},{ShowTree,sidebar},{Contrast,night},{Voice,prompts},{Continuous,continuous}})
             CheckMenuItem(GetMenu(window),pair.first,MF_BYCOMMAND|(pair.second?MF_CHECKED:MF_UNCHECKED));
     }
     void layout(){
@@ -78,13 +101,18 @@
         ShowWindow(list,sidebar?SW_SHOW:SW_HIDE);ShowWindow(tab,sidebar?SW_SHOW:SW_HIDE);
         MoveWindow(list,px(4),top,split>0?split-px(8):1,std::max(1,height-px(27)),TRUE);
         MoveWindow(tab,px(5),top+height-px(26),px(116),px(24),TRUE);
-        MoveWindow(body,split,top,std::max(1,w-split),height,TRUE);
+        int band=tactile?std::min(height/4,px(50)):0;
+        int img=picture.pixels.empty()?0:std::min(height/3,px(230));
+        ShowWindow(line,band?SW_SHOWNA:SW_HIDE);ShowWindow(illustration,img?SW_SHOWNA:SW_HIDE);
+        MoveWindow(line,split,top+height-band,std::max(1,w-split),band,TRUE);
+        MoveWindow(illustration,split,top,std::max(1,w-split),img,TRUE);
+        MoveWindow(body,split,top+img,std::max(1,w-split),height-band-img,TRUE);
         if(rich){RECT r{};GetClientRect(body,&r);InflateRect(&r,-px(12),-px(9));SendMessageW(body,EM_SETRECT,0,(LPARAM)&r);}
     }
     void appearance(){
         auto old=font;
         font=CreateFontW(-MulDiv(point, dpi,72),0,0,0,FW_NORMAL,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei");
-        for(HWND h:{list,body})SendMessageW(h,WM_SETFONT,(WPARAM)font,TRUE);
+        for(HWND h:{list,body,line})SendMessageW(h,WM_SETFONT,(WPARAM)font,TRUE);
         if(old)DeleteObject(old);
         TreeView_SetItemHeight(list,MulDiv(point,dpi,72)+px(6));
         TreeView_SetBkColor(list,night?RGB(0,0,0):GetSysColor(COLOR_WINDOW));
@@ -95,7 +123,7 @@
         InvalidateRect(window,nullptr,TRUE);
     }
     void showText(){
-        const auto& e=publication.entries[current];info();
+        const auto& e=publication.entries[current];info();follow();
         if(shown!=current){
             shown=current;
             SendMessageW(body,WM_SETREDRAW,FALSE,0);
@@ -119,7 +147,7 @@
                     CHARFORMAT2W f{};f.cbSize=sizeof(f);f.dwMask=CFM_COLOR|CFM_BOLD|CFM_SIZE|CFM_FACE;
                     f.dwEffects=bold?CFE_BOLD:0;
                     f.yHeight=pt*20;f.crTextColor=night?RGB(255,245,90):GetSysColor(COLOR_WINDOWTEXT);
-                    lstrcpyW(f.szFaceName,L"SimSun");
+                    std::copy_n(L"SimSun",7,f.szFaceName);
                     SendMessageW(body,EM_SETCHARFORMAT,SCF_SELECTION,(LPARAM)&f);
                 };
                 format(-1,point,false);
@@ -134,19 +162,21 @@
         if(rich)SendMessageW(body,EM_HIDESELECTION,FALSE,0);
         if(segment>=0){
             auto range=ranges.at(segment-e.first);
-            if(segment!=e.first||playing){
-                SendMessageW(body,EM_SETSEL,range.cpMin,range.cpMax);
-                SendMessageW(body,EM_SCROLLCARET,0,0);
-            }else{
-                SendMessageW(body,EM_SETSEL,0,0);SendMessageW(body,EM_SCROLLCARET,0,0);
-            }
+            // Scroll the beginning (not the last line of a long paragraph) into view.
+            SendMessageW(body,EM_SETSEL,range.cpMin,range.cpMin);
+            SendMessageW(body,EM_SCROLLCARET,0,0);
+            auto first=SendMessageW(body,EM_GETFIRSTVISIBLELINE,0,0);
+            SendMessageW(body,EM_SETSEL,range.cpMin,range.cpMax);
+            auto diff=first-SendMessageW(body,EM_GETFIRSTVISIBLELINE,0,0);
+            if(diff)SendMessageW(body,EM_LINESCROLL,0,diff);
+            NotifyWinEvent(EVENT_OBJECT_SELECTION,body,OBJID_CLIENT,CHILDID_SELF);
         }
     }
     HWND tree(int id){
         return CreateWindowExW(WS_EX_CLIENTEDGE,WC_TREEVIEWW,L"目录列表",WS_CHILD|WS_TABSTOP|TVS_HASLINES|TVS_LINESATROOT|TVS_HASBUTTONS|TVS_SHOWSELALWAYS|TVS_DISABLEDRAGDROP,
                 0,0,0,0,window,(HMENU)(UINT_PTR)id,nullptr,nullptr);
     }
-    void install(daisy::Book& bookData,int target=-1){
+    void install(daisy::Book& bookData,int target=-1,bool pick=false,bool greet=false){
         auto pathKey=keyFor(bookData.source,root);
         auto newKey=keyFor(pathKey+L"|"+bookData.uid,L"");
         W title=L"无障碍学习软件 - ["+bookData.source.substr(bookData.source.find_last_of(L"\\/")+1)+L"]";
@@ -172,9 +202,14 @@
         }catch(...){DestroyWindow(replacement);throw;}
         auto old=list;list=replacement;SetWindowLongPtrW(list,GWLP_ID,201);
         nodes.swap(fresh);publication=std::move(bookData);identity=std::move(newKey);
+        if(!continuousChosen)continuous=publication.loose;
         current=0;segment=-1;shown=-1;DestroyWindow(old);
         SetWindowTextW(window,title.c_str());storeText(L"LastBook",pathKey);
         sidebar=true;appearance();if(IsWindowVisible(window))SetFocus(list);
+        if(pick&&publication.loose){
+            segment=publication.entries.front().first;showText();
+            PostMessageW(home,WM_APP+22,0,0);return;
+        }
         if(target>=0){select(target,true);return;}
         int row=0,part=publication.entries[0].first;
         bool restored=locate(false,row,part);
@@ -185,6 +220,11 @@
             while(row<size()&&publication.entries[row].first<0)++row;
             if(row>=size())return;
             part=publication.entries[row].first;
+        }
+        if(greet){
+            current=row;segment=part;showText();
+            greetingWait=true;greetingFull=restored||publication.loose;
+            narrate(greeting,CueWelcome);return;
         }
         announce(row,part,restored||publication.loose);
     }
@@ -223,8 +263,12 @@
         if(pd.hDevNames)GlobalFree(pd.hDevNames);
     }
     void action(int id){
-        if(nodes.empty()&&id!=PickFolder&&id!=Refresh&&id!=PickDisc&&id!=Open&&id!=ChangeBook&&id!=Help&&id!=Leave&&id!=Guide&&id!=Voice)return;
+        if(nodes.empty()&&id!=PickFolder&&id!=Refresh&&id!=PickDisc&&id!=Open&&id!=ChangeBook&&id!=Help&&id!=Leave&&id!=Guide&&id!=ShowPdf&&id!=About&&id!=Voice)return;
         switch(id){
+        case Braille:toggleBraille();break;
+        case Legacy:legacyReader();break;
+        case About:MessageBoxW(owner(),L"大音无障碍学习软件 R2.5\n视障学生声音场景融合出版工程\n离线阅读及语音查找",L"关于",MB_OK);break;
+        case ShowPdf:publicationHelp();break;
         case Open:choose();break;
         case PickFolder:openFolder();break;
         case PickDisc:request(Disc);break;
@@ -236,7 +280,14 @@
         case Leave:PostMessageW(window,WM_CLOSE,0,0);break;
         case Print:printSection();break;
         case Play:playPause();break;
-        case Halt:stop();say(L"已停止。",CueStop);break;
+        case Halt:stop();SendMessageW(body,EM_SETSEL,-1,0);say(L"已停止。",CueStop);break;
+        case PrevSection:case NextSection:changeTrack(id==PrevSection?-1:1);break;
+        case ResetSize:point=12;remember(L"Size",point);appearance();break;
+        case Slower:case Faster:case Normal:rate(id==Normal?-2:id==Slower?-1:1);break;
+        case Forward:case Rewind:jump(id==Forward?5:-5);break;
+        case Louder:case Quieter:
+            playback.volume(id==Louder?10:-10);
+            narrate(L"音量百分之"+std::to_wstring(playback.gain));break;
         case Previous:case Next:
             if(segment>=0){
                 const auto& e=publication.entries[current];
@@ -244,6 +295,17 @@
                 int next=segment+delta;
                 while(next>=e.first&&next<e.last&&publication.clips[next].file.empty())next+=delta;
                 if(next>=e.first&&next<e.last)startClip(next,false);
+                else if(current+delta>=0&&current+delta<size()){
+                    for(int i=current+delta;i>=0&&i<size();i+=delta){
+                        auto& dest=publication.entries[i];
+                        if(dest.first<0)continue;
+                        int part=delta<0?dest.last-1:dest.first;
+                        for(;part>=dest.first&&part<dest.last;part+=delta){
+                            if(!publication.clips[part].file.empty()){select(i,false,part);return;}
+                        }
+                    }
+                    say(L"已到边界。",delta<0?CueFirst:CueLast);
+                }
                 else say(L"已到本节边界。",delta<0?CueFirst:CueLast);
             }
             break;
@@ -262,6 +324,17 @@
             else if(worker.active==Recognition::Small)say(L"当前使用 Small 模型。",CueSmall);
             else say(L"当前使用 Base 模型。",CueBase);
             break;
+        case TrackMenu:
+            if(publication.loose)trackList();
+            else say(L"请在左侧选择普通音频文件夹。",CueFolder);
+            break;
+        case SpeakList:stop();narrate(directoryText(),CueNoVoice,true);break;
+        case VoiceFaster:case VoiceSlower:case VoiceLouder:case VoiceQuieter:
+            if(id==VoiceFaster||id==VoiceSlower)voiceRate=std::clamp(voiceRate+(id==VoiceFaster?1:-1),-5,5);
+            else voiceVolume=std::clamp(voiceVolume+(id==VoiceLouder?10:-10),10,100);
+            remember(L"VoiceRate",voiceRate+5);remember(L"VoiceVolume",voiceVolume);
+            narrate(L"提示语速第"+std::to_wstring(voiceRate+6)+L"档，音量百分之"+std::to_wstring(voiceVolume),CueOn,true);
+            break;
         case Voice:stop();prompts=!prompts;remember(L"Voice",prompts);
             say(prompts?L"中文提示已打开。":L"中文提示已关闭。");cue(prompts?CueOn:CueOff,true);break;
         case Contrast:if(home)InvalidateRect(home,nullptr,TRUE);night=!night;remember(L"Contrast",night);appearance();break;
@@ -269,12 +342,22 @@
         case FocusText:if(GetFocus()==body&&!sidebar){sidebar=true;layout();}
             SetFocus(GetFocus()==body?list:body);break;
         case ShowTree:sidebar=!sidebar;layout();SetFocus(sidebar?list:body);break;
-        case AddMark:stop();if(save(true))say(L"已保存本书书签。",CueMark);else say(L"书签未保存。",CueSaveFail);break;
-        case ReadMark:stop();if(!restore(true))say(L"本书还没有书签。",CueNoMark);break;
-        case Continuous:stop();continuous=!continuous;
+        case AddMark:{
+            markSlot=1+int(pref(identity+L".slot",prefText((identity+L".bookmark2").c_str()).empty()?0:1)%5);
+            if(save(true)){
+                remember(identity+L".slot",markSlot);
+                narrate(L"已保存书签"+std::to_wstring(markSlot),CueMark);
+            }else say(L"书签未保存。",CueSaveFail);
+            break;
+        }
+        case ReadMark:case Mark2:case Mark3:case Mark4:case Mark5:
+            markSlot=id==ReadMark?1:id-Mark2+2;
+            if(!restore(true))say(L"此位置没有书签。",CueNoMark);
+            break;
+        case Continuous:stop();continuousChosen=true;continuous=!continuous;
             say(continuous?L"连续播放已打开。":L"连续播放已关闭。",continuous?CueContinuous:CueSingle);break;
         case Help:stop();say(L"正在播放按键说明。");cue(CueHelp,true);break;
-        case Guide:stop();MessageBoxW(owner(),L"按住空格说出书名、目录名或音频名，松开查找。左右键上一首、下一首。上键减速，下键加速。",L"无障碍学习软件 · 按键说明",MB_OK);break;
+        case Guide:stop();MessageBoxW(owner(),L"封面：按住空格说话，左右切曲，上减速，下加速。\n阅读：空格播放或暂停，左右换句，上下换段，Esc 停止。\n按住 Ctrl 时，左右快退快进，上下调音量，加减号调速。\nCtrl+D 添加书签，Ctrl+1 到 5 返回对应书签。",L"无障碍学习软件 · 按键说明",MB_OK);break;
         }
         checkMenus();
     }
@@ -284,6 +367,8 @@
         bool test=GetEnvironmentVariableW(L"DAYIN_UI_TEST",nullptr,0)!=0;
         RegCreateKeyExW(HKEY_CURRENT_USER,test?L"Software\\Dayin\\ReaderTest":L"Software\\Dayin\\Reader",0,nullptr,0,KEY_READ|KEY_WRITE,nullptr,&prefs,nullptr);
         point=std::clamp(int(pref(L"Size",12)),12,32);
+        voiceRate=std::clamp(int(pref(L"VoiceRate",5)),0,10)-5;
+        voiceVolume=std::clamp(int(pref(L"VoiceVolume",90)),10,100);
         night=pref(L"Contrast",0)!=0;prompts=pref(L"Voice",1)!=0;
         auto menu=createMenus();shelfMenu=CreatePopupMenu();
         InsertMenuW(GetSubMenu(menu,0),4,MF_BYPOSITION|MF_POPUP,(UINT_PTR)shelfMenu,L"教材列表");
@@ -298,13 +383,15 @@
             SendMessageW(tip,TTM_ADDTOOLW,0,(LPARAM)&t);
         }
         tab=CreateWindowW(L"STATIC",L"导航栏",WS_VISIBLE|WS_CHILD|SS_CENTER|SS_CENTERIMAGE|SS_SUNKEN,0,0,0,0,w,nullptr,nullptr,nullptr);
+        illustration=CreateWindowW(L"STATIC",L"教材插图",WS_CHILD|SS_OWNERDRAW,0,0,0,0,w,(HMENU)211,nullptr,nullptr);
+        line=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|ES_READONLY|ES_AUTOHSCROLL,0,0,0,0,w,(HMENU)212,nullptr,nullptr);
         list=tree(201);
         status=CreateWindowW(STATUSCLASSNAMEW,nullptr,WS_VISIBLE|WS_CHILD|SBARS_SIZEGRIP,0,0,0,0,w,nullptr,nullptr,nullptr);
         const DWORD style=WS_VISIBLE|WS_CHILD|WS_TABSTOP|ES_READONLY|ES_MULTILINE|ES_AUTOVSCROLL|WS_VSCROLL;
         body=CreateWindowExW(WS_EX_CLIENTEDGE,L"RichEdit20W",L"",style,0,0,0,0,w,(HMENU)202,nullptr,nullptr);
         rich=body!=nullptr;
         if(!body)body=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",style,0,0,0,0,w,(HMENU)202,nullptr,nullptr);
-        if(!list||!body||!status||!SetTimer(w,1,50,nullptr))throw std::runtime_error("controls");
+        if(!line||!illustration||!list||!body||!status||!SetTimer(w,1,50,nullptr))throw std::runtime_error("controls");
         if(rich){SendMessageW(body,EM_AUTOURLDETECT,FALSE,0);SendMessageW(body,EM_EXLIMITTEXT,0,1024*1024);}
         appearance();
         say(L"文件菜单可打开教材、文件夹或光盘。");

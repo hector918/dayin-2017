@@ -14,7 +14,7 @@
             ShowWindow(window,SW_HIDE);ShowWindow(home,SW_RESTORE);SetForegroundWindow(home);
         }else{
             ShowWindow(window,IsIconic(window)?SW_RESTORE:SW_SHOW);
-            SetForegroundWindow(window);SetFocus(list);
+            SetForegroundWindow(window);SetFocus(tactile?line:list);
         }
     }
     void loadArt(){
@@ -104,26 +104,7 @@
         for(auto c:name)if((c>=0x4e00&&c<=0x9fff)||c==L'-')label+=c;
         return label.empty()?name:label;
     }
-    void refreshHome(){
-        if(!home)return;
-        for(int i:{FileOptions,Overflow})if(auto b=GetDlgItem(home,i))DestroyWindow(b);
-        for(int i=0;i<12;++i)if(auto b=GetDlgItem(home,ShelfBase+i))DestroyWindow(b);
-        strip=106;
-        std::vector<W> labels;
-        for(size_t i=0;i<paths.size()&&i<12;++i){
-            W name=bookLabel(paths[i]);
-            if(name.empty())name=L"教材";
-            for(size_t j=0;j<paths.size();++j)if(j!=i&&bookLabel(paths[j])==name){
-                name+=L" "+std::to_wstring(i+1);break;
-            }
-            strip=std::max(strip,std::min(280,30+19*int(name.size())));
-            labels.push_back(name);
-        }
-        if(paths.empty())button(FileOptions,L"打开教材",0,0,strip,37);
-        for(size_t i=0;i<labels.size();++i)button(ShelfBase+i,labels[i].c_str(),0,37*i,strip,37);
-        if(paths.size()>12)button(Overflow,L"全部教材",0,444,strip,37);
-        InvalidateRect(home,nullptr,TRUE);
-    }
+#include "shelf.inc"
     void makeHome(HINSTANCE h,const wchar_t* cls,int show){
         RECT area{};SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
         DWORD style=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN;
@@ -146,7 +127,7 @@
         if(!all){
             for(auto a:{Action{Help,L"听按键说明"},Action{Guide,L"查看按键说明"},Action{Open,L"打开教材…"},
                         Action{PickFolder,L"打开教材文件夹…"},Action{PickDisc,L"打开光盘"},Action{Refresh,L"重新扫描教材"},
-                        Action{Recover,L"恢复声音"},Action{Model,L"切换识别模型"},Action{Contrast,L"高对比度"}})
+                        Action{SpeakList,L"朗读目录"},Action{TrackMenu,L"选择曲目"},Action{Continuous,L"连续播放开关"},Action{ShowPdf,L"出版方说明书"},Action{Recover,L"恢复声音"},Action{Model,L"切换识别模型"},Action{Contrast,L"高对比度"}})
                 AppendMenuW(m,MF_STRING,a.id,a.label);
         }
         POINT p{};GetCursorPos(&p);
@@ -157,7 +138,7 @@
     void playPause(){
         if(!dynamic()){options(false);return;}
         if(playback.process&&pendingSection<0){
-            auto frame=playback.position;bool full=playing;stop();pausedAt=frame;pausedFull=full;say(L"已暂停。");return;
+            auto frame=playback.position;bool full=playing;stop();pausedAt=frame;pausedFull=full;say(L"已暂停。",CuePause);return;
         }
         int row=pendingSection>=0?pendingSection:current,part=pendingSection>=0?pendingPart:segment;
         present();select(row,true,part,pausedAt);
@@ -200,5 +181,6 @@
         auto frame=start+(playback.limit-start-1)*pos/1000;
         int part=rangeStart();
         while(part+1<runEnd&&ULONGLONG(publication.clips[part+1].begin)<=frame)++part;
-        select(current,playing||pausedFull,part,frame);
+        if(pausedAt){segment=part;pausedAt=frame;showText();}
+        else select(current,playing,part,frame);
     }

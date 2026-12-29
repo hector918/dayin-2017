@@ -35,3 +35,5 @@
 #define CueSkip 334
 #define CueAmbiguous 335
 #define CueLimit 336
+#define CuePause 337
+#define CueNoVoice 338

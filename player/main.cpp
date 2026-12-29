@@ -12,6 +12,7 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include "search.hpp"
+#include "picture.hpp"
 #include <windows.h>
 
 namespace {
@@ -24,9 +25,9 @@ struct Reader {
     bool recording=false,playing=false;
 
     std::wstring root;
-    bool welcomePending=false;
+    bool welcomePending=false,greetingWait=false,greetingFull=false;
     void stop(){
-        pausedFull=false;pausedAt=0;welcomePending=false;
+        pausedFull=false;pausedAt=0;welcomePending=greetingWait=false;
         prompt.reset();
         books.cancel();pendingSection=-1;retry.clear();deviceLost=false;
         playback.reset();
@@ -41,6 +42,7 @@ struct Reader {
     int segment=-1,runEnd=-1;
     bool dynamic() const {return !publication.entries.empty();}
     int size() const {return int(publication.entries.size());}
+#include "accessible.inc"
 #include "library.inc"
 #include "view.inc"
 #include "speech.inc"
@@ -48,7 +50,7 @@ struct Reader {
     void startClip(int index,bool full,ULONGLONG frame=0){
         stop();
         auto& e=publication.entries[current];
-        segment=index;showText();
+        segment=index;playing=full;showText();
         if(index<0||publication.clips[index].file.empty()){
             say(L"这段教材缺少录音。请用左右键继续选择。",CueMissing);return;
         }
@@ -57,12 +59,11 @@ struct Reader {
         runEnd=index+1;
         // Keep one decoder for adjacent intervals to avoid gaps at paragraph boundaries.
         while(full&&runEnd<e.last&&clips[runEnd].file==c.file&&clips[runEnd].begin==clips[runEnd-1].end)++runEnd;
-        playing=full;
         auto end=ULONGLONG(clips[runEnd-1].end);
         auto begin=ULONGLONG(c.begin);
         if(frame>begin&&(!end||frame<end))begin=frame;
         playRange(c.file,begin,end);
-        say(full?L"正在播放本节。":L"按住空格说话，左右键切换播放。");
+        say(full?L"正在播放本节。":L"正在试听。空格播放或暂停。");
     }
     void choose(){
         stop();
@@ -85,7 +86,7 @@ struct Reader {
         startClip(part>=0?part:publication.entries[current].first,full,frame);
     }
     void tick(){
-        pollBackground();
+        accessibleTick();pollBackground();
         speechTick();
         auto now=GetTickCount64();
         if(retry.retry(now)){reopen(false);return;}
@@ -122,7 +123,7 @@ struct Reader {
                 say(L"播放结束。",CueFinish);
             }
             else if(playing)say(L"播放结束。",CueFinish);
-            else if(welcomePending){welcomePending=false;cue(CueWelcome);}
+            else if(welcomePending){welcomePending=false;if(greeting.empty())cue(CueWelcome);else narrate(greeting,CueWelcome);}
             playing=false;
         }
     }
@@ -141,28 +142,71 @@ struct Reader {
         if(step<0&&publication.entries[row].first>=0)select(row,true);
         else say(step<0?L"已到开头。":L"已到末尾。",step<0?CueFirst:CueLast);
     }
+    void rate(int delta){
+        playback.speed(delta);
+        info();
+        cue(playback.halves==2?CueNormal:playback.halves==3?CueFaster:CueFastest);
+        say(playback.halves==2?L"正常速度。":playback.halves==3?L"一点五倍速。":L"两倍速。");
+    }
+    void jump(int seconds){
+        if(!canSeek()){say(L"请先播放。");return;}
+        int part=rangeStart();
+        auto lo=ULONGLONG(publication.clips[part].begin);
+        auto pos=pausedAt?pausedAt:playback.position;
+        auto dest=ULONGLONG(std::clamp<LONGLONG>(LONGLONG(pos)+seconds*44100,LONGLONG(lo),LONGLONG(playback.limit-1)));
+        while(part+1<runEnd&&ULONGLONG(publication.clips[part+1].begin)<=dest)++part;
+        if(pausedAt){segment=part;pausedAt=dest;showText();}
+        else select(current,playing,part,dest);
+    }
+    static int shortcut(WPARAM code){
+        switch(code){
+        case 'O':return Open;
+        case 'L':return PickDisc;
+        case 'Z':return Zoom;
+        case 'R':return ResetSize;
+        case 'D':return AddMark;
+        case 'N':return Normal;
+        case VK_ADD:case VK_OEM_PLUS:return Faster;
+        case VK_SUBTRACT:case VK_OEM_MINUS:return Slower;
+        case VK_LEFT:return Rewind;
+        case VK_RIGHT:return Forward;
+        case VK_UP:return Louder;
+        case VK_DOWN:return Quieter;
+        }
+        if(code>=VK_NUMPAD1&&code<=VK_NUMPAD5)code=code-VK_NUMPAD1+'1';
+        if(code=='1')return ReadMark;
+        if(code>='2'&&code<='5')return Mark2+int(code-'2');
+        return 0;
+    }
     unsigned held=0;
-    bool key(WPARAM key,bool down,bool repeat){
+    bool key(WPARAM key,bool down,bool repeat,bool reader=false){
+        if(reader&&down&&GetKeyState(VK_CONTROL)<0&&GetKeyState(VK_MENU)>=0){
+            int id=shortcut(key);
+            if(id){if(!repeat||id==Forward||id==Rewind||id==Louder||id==Quieter)action(id);return true;}
+        }
+        if(reader&&key==VK_ESCAPE){
+            if(down&&!repeat)action(Halt);
+            return true;
+        }
         if(key!=VK_SPACE&&(key<VK_LEFT||key>VK_DOWN))return false;
         unsigned mask=key==VK_SPACE?1u:2u<<(key-VK_LEFT);
         if(down){
             if(GetKeyState(VK_CONTROL)<0||GetKeyState(VK_SHIFT)<0||GetKeyState(VK_MENU)<0)return false;
             if(repeat||(held&mask)||!dynamic())return true;
             held|=mask;
-            if(key==VK_SPACE)begin();
+            if(!reader&&key==VK_SPACE)begin();
             return true;
         }
         if(!(held&mask))return false;
         held&=~mask;
-        if(key==VK_SPACE)end();
+        if(reader){
+            if(key==VK_SPACE)playPause();
+            else if(key==VK_LEFT||key==VK_RIGHT)action(key==VK_LEFT?Previous:Next);
+            else changeTrack(key==VK_UP?-1:1);
+        }else if(key==VK_SPACE)end();
         else if(dynamic()&&!recording){
             if(key==VK_LEFT||key==VK_RIGHT)changeTrack(key==VK_LEFT?-1:1);
-            else {
-                playback.speed(key==VK_UP?-1:1);
-                info();
-                cue(playback.halves==2?CueNormal:playback.halves==3?CueFaster:CueFastest);
-                say(playback.halves==2?L"正常速度。":playback.halves==3?L"一点五倍速。":L"两倍速。");
-            }
+            else rate(key==VK_UP?-1:1);
         }
         return true;
     }
@@ -193,7 +237,9 @@ LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         switch(msg){
         case WM_CREATE:r.init(w);return 0;
         case WM_SIZE:r.layout();return 0;
-        case WM_DRAWITEM:if(wp>=Open&&wp<=Help){r.toolbar(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;}break;
+        case WM_DRAWITEM:
+            if(wp==211){auto& d=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);r.picture.draw(d.hDC,d.rcItem,r.night);return TRUE;}
+            if(wp>=Open&&wp<=Help){r.toolbar(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;}break;
         case WM_NOTIFY:{
             auto* nm=reinterpret_cast<NMHDR*>(lp);
             if(nm->hwndFrom==r.list&&!r.syncing){
@@ -208,7 +254,7 @@ LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         }
         case WM_GETMINMAXINFO:reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={560,360};return 0;
         case WM_ACTIVATEAPP:if(!wp)r.held=0;if(!wp&&r.recording)r.failed(L"已取消录音。",CueCancelled);break;
-        case WM_SETFOCUS:SetFocus(r.list);return 0;
+        case WM_SETFOCUS:SetFocus(r.tactile?r.line:r.sidebar?r.list:r.body);return 0;
         case WM_TIMER:r.tick();r.progress();return 0;
         case WM_APP+21:
             if(GetEnvironmentVariableW(L"DAYIN_UI_TEST",nullptr,0))return r.playback.halves;
@@ -223,8 +269,8 @@ LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp){
             if(LOWORD(wp)>=ShelfBase&&size_t(LOWORD(wp)-ShelfBase)<r.paths.size()){
                 r.request(Reader::Direct,r.paths[LOWORD(wp)-ShelfBase]);return 0;
             }
-            if(LOWORD(wp)>=Open&&LOWORD(wp)<=Recover){
-                r.action(LOWORD(wp));if(lp)SetFocus(r.sidebar?r.list:r.body);return 0;
+            if(LOWORD(wp)>=Open&&LOWORD(wp)<=LastAction){
+                r.action(LOWORD(wp));if(lp)SetFocus(r.tactile?r.line:r.sidebar?r.list:r.body);return 0;
             }
             break;
         case WM_CLOSE:
@@ -254,7 +300,23 @@ LRESULT CALLBACK homeDispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         case WM_HSCROLL:if(HWND(lp)==r.slider)r.seek(LOWORD(wp));return 0;
         case WM_ACTIVATEAPP:if(!wp)r.held=0;break;
         case WM_CONTEXTMENU:r.options(false);return 0;
+        case WM_MENUSELECT:{
+            auto flags=HIWORD(wp);
+            if(lp&&r.prompts&&!r.recording&&!(flags&MF_SEPARATOR)){
+                wchar_t label[160]{};
+                if(GetMenuStringW(HMENU(lp),LOWORD(wp),label,160,(flags&MF_POPUP)?MF_BYPOSITION:MF_BYCOMMAND))
+                    r.narrate(label);
+            }
+            break;
+        }
+        case WM_APP+22:r.trackList();return 0;
         case WM_COMMAND:
+            if(LOWORD(wp)>=ShelfBase){
+                size_t i=LOWORD(wp)-ShelfBase;
+                if(lp)r.chooseGroup(i);
+                else if(i<r.paths.size())r.request(Reader::Direct,r.paths[i],0,true);
+                return 0;
+            }
             switch(LOWORD(wp)){
             case Reader::Power:PostMessageW(w,WM_CLOSE,0,0);break;
             case Reader::Question:case Reader::FileOptions:r.options(false);break;
@@ -304,7 +366,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR args,int show) try {
             if(m.hwnd==app->list&&m.message==WM_KEYDOWN&&
                (m.wParam==VK_HOME||m.wParam==VK_END||m.wParam==VK_PRIOR||m.wParam==VK_NEXT))continue;
             if((m.message==WM_KEYDOWN||m.message==WM_KEYUP)&&
-               app->key(m.wParam,m.message==WM_KEYDOWN,(m.lParam&(1L<<30))!=0))continue;
+               app->key(m.wParam,m.message==WM_KEYDOWN,(m.lParam&(1L<<30))!=0,GetAncestor(m.hwnd,GA_ROOT)==w))continue;
             TranslateMessage(&m);DispatchMessageW(&m);
         }catch(...){app->stop();app->say(L"本次操作已取消，可继续使用方向键。",CueProblem);}
     }

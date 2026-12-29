@@ -32,7 +32,7 @@ public:
     std::array<int16_t,MIC_LIMIT> samples{};
     size_t used=0;
     std::atomic<bool> finished{false},bad{false};
-    std::atomic<int> halves{2};
+    std::atomic<int> halves{2},gain{100};
     TempoBlock block;
     bool exhausted=false;
     Sound()=default;
@@ -101,7 +101,9 @@ public:
                 block.prepare(int(got),speed);
             }
             int take=std::min<int>(n,block.count-block.offset);
-            std::copy_n(block.pcm+block.offset*2,take*2,dst);
+            auto src=block.pcm+block.offset*2;
+            int volume=std::clamp(gain.load(),0,100);
+            for(int i=0;i<take*2;++i)dst[i]=int16_t(int(src[i])*volume/100);
             int before=block.offset*block.source/block.count;
             block.offset+=take;
             position+=block.offset*block.source/block.count-before;

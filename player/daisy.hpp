@@ -14,7 +14,7 @@ namespace daisy {
 using W=std::wstring;
 using Node=pugi::xml_node;
 using Frame=long long;
-struct Clip { W file,text; Frame begin,end; W anchor; };
+struct Clip { W file,text; Frame begin,end; W anchor; W image{},alt{}; };
 struct Entry { W title,key; int parent; unsigned depth; int first=-1,last=-1; };
 struct Book { W source, title,uid,announcement; bool loose=false,legacy=false; int skipped=0; std::vector<Entry> entries; std::vector<Clip> clips; };
 struct Error:std::runtime_error { Error():runtime_error("Invalid publication"){} };
@@ -259,7 +259,7 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
     W lastDoc;
     pugi::xml_document body;
     std::map<W,Node> ids;
-    auto wording=[&](const W& file,const W& ref){
+    auto wording=[&](const W& file,const W& ref,Clip& clip){
         if(ref.empty())return W();
         W target=resolve(root,file,ref);
         if(target!=lastDoc){
@@ -271,7 +271,22 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
             lastDoc=target;
         }
         auto i=ids.find(fragment(ref));
-        return i==ids.end()?W():text(i->second);
+        if(i==ids.end())return W();
+        auto element=i->second;
+        auto image=[&](Node n){
+            if(!clip.image.empty()||local(n.name())!=L"img")return;
+            auto name=attr(n,L"src");
+            clip.alt=attr(n,L"alt").substr(0,512);
+            if(!suffix(name,L".png")&&!suffix(name,L".jpg")&&!suffix(name,L".jpeg")&&
+               !suffix(name,L".gif")&&!suffix(name,L".bmp"))return;
+            try{clip.image=resolve(root,target,name);}catch(const Error&){}
+        };
+        image(element);walk(element,image);
+        auto next=element.next_sibling();
+        if(next&&clip.image.empty())image(next);
+        auto label=text(element);
+        if(label.empty()&&(!clip.image.empty()||!clip.alt.empty()))label=clip.alt.empty()?L"插图":clip.alt;
+        return label;
     };
     for(auto& file:spine){
         if(cancel&&*cancel)throw Error();
@@ -287,7 +302,7 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
             while(par&&local(par.name())!=L"par")par=par.parent();
             Clip clip{};
             clip.anchor=file.substr(root.size())+L"#"+attr(par,L"id")+L"/"+attr(n,L"id");
-            try{clip.text=wording(file,attr(child(par,L"text"),L"src"));}catch(const Error&){}
+            try{clip.text=wording(file,attr(child(par,L"text"),L"src"),clip);}catch(const Error&){}
             try{
                 auto begin=attr(n,L"clipBegin"),end=attr(n,L"clipEnd");
                 if(begin.empty())begin=attr(n,L"clip-begin");
@@ -301,7 +316,7 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
                     else if(issues)issues->report(L"缺少音频",audio);
                 }else if(issues)issues->report(L"音频引用或时间无效",clip.anchor);
             }catch(const Error&){if(issues)issues->report(L"音频路径或时间无效",clip.anchor);}
-            charge(256+2*(clip.text.size()+clip.file.size()+clip.anchor.size()));
+            charge(320+2*(clip.image.size()+clip.alt.size()+clip.text.size()+clip.file.size()+clip.anchor.size()));
             book.clips.push_back(std::move(clip));
         });
         for(auto& [index,id]:targets[file]){

@@ -18,14 +18,14 @@ else
     echo "Developer build without artwork and voice prompts. Do not distribute." >&2
 fi
 flags=(-std=c++17 -DPUGIXML_WCHAR_MODE -DUNICODE -D_UNICODE -Wall -Wextra -O1 -static -s "$d/audio.o" "$d/pugixml.o")
-$cc-g++ "${flags[@]}" "${resources[@]}" -municode -mwindows main.cpp -lshell32 -lole32 -lcomctl32 -lwinmm -lcomdlg32 -lgdi32 -o "$d/Dayin.exe"
+$cc-g++ "${flags[@]}" "${resources[@]}" -municode -mwindows main.cpp -lshell32 -lole32 -lcomctl32 -lwinmm -lcomdlg32 -lgdi32 -lsapi -luuid -loleaut32 -lwindowscodecs -o "$d/Dayin.exe"
 $cc-g++ "${flags[@]}" read-test.cpp -o "$d/read-test.exe"
 $cc-g++ -O2 -s -static nav-test.cpp -o "$d/nav-test.exe"
 cp pugixml-LICENSE.md "$d/"
 $cc-g++ "${flags[@]}" -municode check-books.cpp -lshell32 -o "$d/CheckBooks.exe"
 $cc-g++ "${flags[@]}" search-test.cpp -o "$d/search-test.exe"
 $cc-g++ "${flags[@]}" -municode output-test.cpp -o "$d/output-test.exe"
-$cc-g++ "${flags[@]}" "${resources[@]}" -municode reader-test.cpp -lshell32 -lole32 -lcomctl32 -lwinmm -lcomdlg32 -lgdi32 -o "$d/reader-test.exe"
+$cc-g++ "${flags[@]}" "${resources[@]}" -municode reader-test.cpp -lshell32 -lole32 -lcomctl32 -lwinmm -lcomdlg32 -lgdi32 -lsapi -luuid -loleaut32 -lwindowscodecs -o "$d/reader-test.exe"
 $cc-g++ "${flags[@]}" soak-test.cpp -lpsapi -o "$d/soak.exe"
 $cc-g++ -static -O2 -s endurance.cpp -lpsapi -o "$d/endurance.exe"
 $cc-g++ "${flags[@]}" profile-test.cpp -lpsapi -o "$d/profile-test.exe"

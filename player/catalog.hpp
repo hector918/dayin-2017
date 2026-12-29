@@ -21,6 +21,7 @@ template<class Name> int matchTitle(std::wstring s,int count,Name item,bool allo
     }),s.end());
     for(auto prefix:{L"我想听",L"我要听",L"请播放",L"播放",L"听一下",L"搜索",L"查找",L"听"})
         if(s.rfind(prefix,0)==0){s.erase(0,wcslen(prefix));break;}
+    if(s.size()>2&&s.rfind(L"曲目",0)==0)s.erase(0,2);
     int literal=-1;
     for(int i=0;i<count;i++)if(!s.empty()&&s==item(i)){
         if(literal>=0){if(tied)*tied=true;return -1;}

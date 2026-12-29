@@ -48,6 +48,24 @@ int wmain(int argc,wchar_t** argv){
     };
     auto tap=[&](int key){r.key(key,true,false);r.key(key,false,false);};
     active(L"笛子");assert(r.paths.size()==4);
+    {
+        auto& clip=r.publication.clips.at(r.segment);
+        auto old=clip;
+        clip.text=L"测试文字";clip.alt=L"插图说明";
+        clip.image=r.root+L"test.bmp";
+        r.action(Braille);
+        wchar_t value[128]{};
+        GetWindowTextW(r.line,value,128);
+        assert(std::wstring(value)==L"测试文字 图片：插图说明");
+        if(daisy::plainFile(clip.image)){
+            wait([&]{return r.picture.width>0;});
+            puts("WIC bitmap OK");
+        }
+        clip=old;r.follow();assert(!r.picture.width);
+        r.action(Braille);assert(!r.tactile);
+        puts("current text and alt OK");
+    }
+    assert(!r.voiceCommand(L"播放竹笛"));
     auto pauseFrame=r.playback.position;
     r.playPause();assert(!r.playback.process&&r.pausedAt==pauseFrame);
     r.playPause();assert(r.playback.view&&r.playback.view->begin==pauseFrame);
@@ -58,6 +76,30 @@ int wmain(int argc,wchar_t** argv){
     SendMessageW(r.slider,TBM_SETPOS,TRUE,500);r.seek(TB_THUMBPOSITION);
     assert(r.playback.view&&r.playback.view->begin==220499);
     puts("pause, resume and seek OK");
+    r.action(Quieter);assert(r.playback.gain==90&&r.playback.view->gain==90);
+    r.action(Louder);assert(r.playback.gain==100);
+    r.action(Faster);assert(r.playback.halves==3);
+    r.action(Normal);assert(r.playback.halves==2);
+    wait([&]{return r.canSeek();});
+    r.playPause();auto base=r.pausedAt;r.jump(-5);assert(!r.playback.process);
+    r.jump(5);assert(r.pausedAt==base);r.playPause();
+    for(int i=1;i<=5;++i){r.action(AddMark);assert(r.markSlot==i);}
+    for(int i=1;i<=5;++i){
+        assert(r.shortcut('0'+i)==r.shortcut(VK_NUMPAD0+i));
+        r.action(r.shortcut('0'+i));assert(r.playback.process&&r.markSlot==i);
+    }
+    assert(r.shortcut('D')==AddMark&&r.shortcut('L')==PickDisc);
+    assert(r.shortcut(VK_LEFT)==Rewind&&r.shortcut(VK_RIGHT)==Forward);
+    puts("volume, rate, pause seek, five bookmarks OK");
+    auto frame=r.playback.position;
+    r.interrupted={r.current,r.segment,true,frame};r.playback.reset();
+    r.search(L"暂停！");assert(!r.playback.process&&r.pausedAt==frame);
+    r.search(L"继续");assert(r.playback.view&&r.playback.view->begin==frame);
+    assert(!r.voiceCommand(L"播放笛子"));
+    r.search(L"下一首");active(L"练习");r.search(L"上一首");active(L"笛子");
+    r.search(L"开始");assert(r.playback.process);
+    r.search(L"播放");assert(r.playback.process);
+    puts("six spoken actions OK");
     tap(VK_RIGHT);active(L"练习");
     tap(VK_RIGHT);active(L"雷声");
     tap(VK_LEFT);active(L"练习");assert(r.publication.source.find(L"第一期")!=std::wstring::npos);

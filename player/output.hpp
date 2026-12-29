@@ -8,7 +8,7 @@ struct OutputRequest {
     wchar_t path[MAX_PATH];
     ULONGLONG begin,end;
     alignas(8) volatile LONG64 position,limit;
-    volatile LONG ready,halves;
+    volatile LONG ready,halves,gain;
 };
 struct OutputUnmap {void operator()(OutputRequest* q) const {UnmapViewOfFile(q);}};
 using OutputView=std::unique_ptr<OutputRequest,OutputUnmap>;
@@ -19,12 +19,14 @@ inline int outputChild(HANDLE handle){
     if(!v||!v->path[0]||v->path[MAX_PATH-1])return 2;
     auto sound=std::make_unique<Sound>();
     sound->halves=InterlockedCompareExchange(&v->halves,0,0);
+    sound->gain=InterlockedCompareExchange(&v->gain,0,0);
     auto rc=sound->range(v->path,v->begin,v->end);
     if(rc!=Sound::Ok)return rc==Sound::Missing?2:3;
     InterlockedExchange64(&v->limit,sound->duration);
     InterlockedExchange(&v->ready,1);
     while(!sound->finished){
         sound->halves=InterlockedCompareExchange(&v->halves,0,0);
+        sound->gain=InterlockedCompareExchange(&v->gain,0,0);
         InterlockedExchange64(&v->position,sound->position.load());
         Sleep(20);
     }
@@ -34,7 +36,11 @@ inline int outputChild(HANDLE handle){
     return bad?2:0;
 }
 struct Output:DeviceProcess<OutputRequest> {
-    int halves=2;
+    int halves=2,gain=100;
+    void volume(int delta){
+        gain=std::clamp(gain+delta,10,100);
+        if(view)InterlockedExchange(&view->gain,gain);
+    }
     void speed(int delta){
         halves=std::clamp(halves+delta,2,4);
         if(view)InterlockedExchange(&view->halves,halves);
@@ -45,7 +51,7 @@ struct Output:DeviceProcess<OutputRequest> {
         if(path.empty()||path.size()>=MAX_PATH)return false;
         if(!spawn(L"--dayin-output",[&](OutputRequest& r){
             std::copy(path.begin(),path.end(),r.path);
-            r.begin=begin;r.end=end;r.position=begin;r.halves=halves;
+            r.begin=begin;r.end=end;r.position=begin;r.halves=halves;r.gain=gain;
         }))return false;
         limit=end;position=begin;lastAdvance=launched;
         return true;

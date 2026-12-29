@@ -1,4 +1,20 @@
+    W greeting;
+    static W welcomeFile(const W& path){
+        if(!daisy::plainFile(path))return {};
+        Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
+        if(file.get()==INVALID_HANDLE_VALUE){file.release();return {};}
+        char buf[2048];DWORD n=0;
+        if(!ReadFile(file.get(),buf,sizeof(buf),&n,nullptr)||!n)return {};
+        wchar_t text[2048];
+        for(auto cp:{65001,936}){
+            int len=MultiByteToWideChar(cp,MB_ERR_INVALID_CHARS,buf,n,text,2048);
+            if(len)return daisy::trim(W(text,len).substr(text[0]==0xfeff?1:0,512));
+        }
+        return {};
+    }
     struct Shelf {
+        W greeting;
+        bool pick=false;
         int entry=-1;
         bool skipped=false,limited=false,refresh=false;
         daisy::Book book;
@@ -40,7 +56,7 @@
         if(paths.empty())AppendMenuW(shelfMenu,MF_GRAYED,0,L"暂无教材");
     }
     enum Source {Startup,Scan,Direct,Disc,Rotate};
-    void request(Source mode,W input={},int direction=0){
+    void request(Source mode,W input={},int direction=0,bool pick=false){
         stop();initialScan=mode==Startup;started=GetTickCount64();loadingCue=true;
         say(L"正在打开教材。");
         auto base=root;
@@ -50,6 +66,8 @@
         auto ext=external;
         W saved=mode==Startup?prefText(L"External"):W{};
         books.submit([=](Shelf& s,const std::atomic<bool>& cancel) mutable {
+            s.pick=pick;
+            if(mode==Startup)s.greeting=welcomeFile(base+L"welcome.txt");
             s.refresh=mode!=Direct&&mode!=Rotate;
             auto add=[&](const W& path){
                 if(s.files.size()>=1024){s.limited=true;return;}
@@ -198,11 +216,13 @@
             if(state<0){say(L"没有找到可播放的教材。请检查文件夹或打开其他教材。",CueEmpty);return;}
             bool first=!dynamic();
             if(next.refresh||paths!=next.files)index.reset();
-            install(next.book,next.entry);
+            if(first)greeting=std::move(next.greeting);
+            bool greet=first&&prompts&&!greeting.empty()&&!next.skipped&&!next.limited;
+            install(next.book,next.entry,next.pick,greet);
             if(!initialScan)present();
             paths=std::move(next.files);external=std::move(next.external);
             storeText(L"External",external);refreshMenu();
-            welcomePending=first&&prompts;
+            welcomePending=first&&prompts&&!greet;
             if(next.limited)say(L"部分目录未能读取，请检查配书报告。",CueLimit);
             else if(next.skipped)say(L"已跳过损坏的教材。",CueSkip);
         }else if(books.busy()&&loadingCue&&GetTickCount64()-started>=600){

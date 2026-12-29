@@ -5,10 +5,13 @@
 #include "voices.h"
 
 enum { Open=101, Play, Halt, Previous, Next, Zoom, Print, Help, Smaller, Contrast, Continuous,
-       AddMark, ReadMark, Voice, Model, ChangeBook, Leave, FocusText, ShowTree, UpLevel, DownLevel, Guide, PickFolder, Refresh, PickDisc, Recover, ShelfBase=1000 };
+       AddMark, ReadMark, Voice, Model, ChangeBook, Leave, FocusText, ShowTree, UpLevel, DownLevel, Guide, PickFolder, Refresh, PickDisc, Recover,
+       PrevSection,NextSection,Rewind,Forward,Slower,Faster,Normal,Quieter,Louder,ResetSize,
+       Mark2,Mark3,Mark4,Mark5,SpeakList,TrackMenu,ShowPdf,About,Braille,Legacy,VoiceFaster,VoiceSlower,
+       VoiceLouder,VoiceQuieter,LastAction, ShelfBase=1000 };
 struct Action{int id;const wchar_t* label;};
 static const Action actions[]={{Open,L"打开教材"},{Play,L"播放"},{Halt,L"停止"},
-    {Previous,L"上一段"},{Next,L"下一段"},{Zoom,L"放大字体"},
+    {Previous,L"上一句"},{Next,L"下一句"},{Zoom,L"放大字体"},
     {Print,L"打印本节"},{Help,L"听按键说明"}};
 inline HMENU createMenus(){
     auto bar=CreateMenu();
@@ -17,12 +20,19 @@ inline HMENU createMenus(){
         for(auto a:items)AppendMenuW(menu,MF_STRING,a.id,a.label);
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)menu,name);
     };
-    group(L"文件(F)",{{Open,L"打开教材…"},{PickFolder,L"打开教材文件夹…"},{PickDisc,L"打开光盘"},{Refresh,L"重新扫描教材"},{ChangeBook,L"切换教材"},{Print,L"打印本节…"},{Leave,L"退出"}});
-    group(L"视图(V)",{{ShowTree,L"导航栏"},{Zoom,L"放大字体"},{Smaller,L"缩小字体"},{Contrast,L"高对比度"}});
-    group(L"播放(P)",{{Play,L"播放"},{Halt,L"停止"},{Recover,L"恢复声音"},{Continuous,L"连续播放"},{Voice,L"中文提示"},{Model,L"切换识别模型"}});
-    group(L"导航(N)",{{Previous,L"上一段"},{Next,L"下一段"},{UpLevel,L"上一级"},{DownLevel,L"下一级"},{FocusText,L"目录与正文切换"}});
-    group(L"书签(B)",{{AddMark,L"保存本书书签"},{ReadMark,L"返回本书书签"}});
-    group(L"帮助(H)",{{Help,L"听按键说明"},{Guide,L"查看按键说明"}});
+    group(L"文件(&F)",{{Open,L"打开教材…\tCtrl+O"},{PickFolder,L"打开教材文件夹…"},{PickDisc,L"打开光盘\tCtrl+L"},{Refresh,L"重新扫描教材"},{ChangeBook,L"切换教材"},{Print,L"打印本节…"},{Leave,L"退出"}});
+    group(L"视图(&V)",{{ShowTree,L"导航栏"},{Zoom,L"放大字体\tCtrl+Z"},{ResetSize,L"恢复字体\tCtrl+R"},{Smaller,L"缩小字体"},{Contrast,L"高对比度"}});
+    group(L"播放(&P)",{{Play,L"播放或暂停\t空格"},{Halt,L"停止\tEsc"},
+        {Forward,L"快进 5 秒\tCtrl+→"},{Rewind,L"快退 5 秒\tCtrl+←"},
+        {Faster,L"快放\tCtrl++"},{Slower,L"慢放\tCtrl+-"},{Normal,L"正常语速\tCtrl+N"},
+        {Louder,L"增加音量\tCtrl+↑"},{Quieter,L"减少音量\tCtrl+↓"},{Recover,L"恢复声音"},{Continuous,L"连续播放"},{Voice,L"中文提示"},{Model,L"切换识别模型"},
+        {VoiceFaster,L"提示语速加快"},{VoiceSlower,L"提示语速减慢"},{VoiceLouder,L"提示音量增大"},{VoiceQuieter,L"提示音量减小"}});
+    group(L"导航(&N)",{{PrevSection,L"上一段\t↑"},{NextSection,L"下一段\t↓"},
+        {Previous,L"上一句\t←"},{Next,L"下一句\t→"},{SpeakList,L"朗读目录"},{UpLevel,L"上一级"},{DownLevel,L"下一级"},{FocusText,L"目录与正文切换"}});
+    group(L"书签(&B)",{{AddMark,L"添加书签\tCtrl+D"},{ReadMark,L"书签 1\tCtrl+1"},
+        {Mark2,L"书签 2\tCtrl+2"},{Mark3,L"书签 3\tCtrl+3"},{Mark4,L"书签 4\tCtrl+4"},{Mark5,L"书签 5\tCtrl+5"}});
+    group(L"帮助(&H)",{{Help,L"听按键说明"},{Guide,L"查看按键说明"},{ShowPdf,L"出版方说明书"},{About,L"关于"}});
+    group(L"点显器",{{Braille,L"跟随当前文字（需读屏软件）"},{Legacy,L"文星点显器（使用原配阅读器）…"}});
     return bar;
 }
 inline void drawAction(DRAWITEMSTRUCT& d,bool contrast){
