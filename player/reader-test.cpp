@@ -164,11 +164,22 @@ int wmain(int argc,wchar_t** argv){
     puts("zero frame pause, spoken directory, queue and cancellation OK");
     if(daisy::plainFile(r.root+L"sample\\ncc.html")){
         auto demo=daisy::load(r.root+L"sample\\ncc.html");
-        assert(demo.clips.size()==3&&demo.clips[0].paragraph&&demo.clips[0].paragraph==demo.clips[1].paragraph&&demo.clips[1].paragraph!=demo.clips[2].paragraph);
+        auto& c=demo.clips;
+        assert(c.size()==7&&c[0].par&&c[0].par!=c[1].par&&c[1].par==c[2].par);
+        assert(c[0].end==44100&&c[1].begin==44100&&c[2].begin==88200);
+        assert(!c[5].file.empty()&&c[6].file.empty());
         r.install(demo,0);
-        r.paragraph(1);assert(r.segment==2);
         r.paragraph(-1);assert(r.segment==0);
-        r.action(Next);assert(r.segment==1);
+        r.paragraph(1);assert(r.segment==5);
+        r.continuous=false;r.paragraph(1);assert(r.segment==5);
+        r.continuous=true;r.paragraph(1);assert(r.segment==0);
+        r.paragraph(1);assert(r.segment==5);
+        r.action(Previous);assert(r.segment==3);
+        r.paragraph(1);r.paragraph(-1);assert(r.segment==0);
+        r.action(Next);assert(r.segment==1&&r.runEnd==3);
+        assert(r.ranges[1].cpMin==r.ranges[2].cpMin);
+        r.action(Next);assert(r.segment==3&&r.runEnd==4);
+        r.action(Previous);assert(r.segment==1);
         std::vector<char> bm(15464);
         memcpy(bm.data()+20,"ncc.html",9);memcpy(bm.data()+1045,"001.smil#tcp2",14);memcpy(bm.data()+2070,"dtb2",5);
         assert(r.importRecords(bm)==1&&r.importRecords(bm)==0);
@@ -187,6 +198,16 @@ int wmain(int argc,wchar_t** argv){
         };
         r.setDisplay(20);r.sendText(L"中国乐器");
         wait([&]{return check(20,12,50);});
+        if(daisy::plainFile(r.pluginHost())){
+            auto v=r.display.view.get();
+            BYTE expected[]={12,50,27,21,0,62,5,10};
+            printf("original=%d registered=%lu cells=%lu\n",r.originalActive,v?v->plugins:0,v?v->total:0);
+            assert(r.originalActive&&v&&v->plugins==255&&v->total==8&&std::equal(expected,expected+8,v->page));
+            puts("Mini Core: 8 plugins and original Chinese dots OK");
+            TerminateProcess(r.display.process.get(),5);
+            wait([&]{return !r.originalActive&&r.display.view&&r.display.view->total&&check(20,12,50);});
+            puts("Child crash: Liblouis fallback OK");
+        }
         puts("Chinese Common Braille and simulated 20-cell display OK");
         r.display.set(std::wstring(20,L'A')+L"B",true);wait([&]{return check(20,1,1);});
         r.action(DotNext);wait([&]{return check(20,3,0);});

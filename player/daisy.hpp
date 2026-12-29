@@ -14,7 +14,7 @@ namespace daisy {
 using W=std::wstring;
 using Node=pugi::xml_node;
 using Frame=long long;
-struct Clip { W file,text; Frame begin,end; W anchor; W image{},alt{},textId{};size_t paragraph=0,sentence=0; };
+struct Clip { W file,text; Frame begin,end; W anchor; W image{},alt{},textId{};size_t par=0; bool hasBegin=false; };
 struct Entry { W title,key; int parent; unsigned depth; int first=-1,last=-1; };
 struct Book { W source, title,uid,announcement; bool loose=false,legacy=false; int skipped=0; std::vector<Entry> entries; std::vector<Clip> clips; };
 struct Error:std::runtime_error { Error():runtime_error("Invalid publication"){} };
@@ -256,20 +256,14 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
     }
     if(book.entries.empty()||spine.size()>20000)throw Error();
     W lastDoc;
-    size_t nextBlock=0;
-    std::map<size_t,size_t> blocks;
-    auto block=[&](Node node){
-        auto& number=blocks[node.hash_value()];
-        if(!number)number=++nextBlock;
-        return number;
-    };
+    size_t nextPar=0;
     pugi::xml_document body;
     std::map<W,Node> ids;
     auto wording=[&](const W& file,const W& ref,Clip& clip){
         if(ref.empty())return W();
         W target=resolve(root,file,ref);
         if(target!=lastDoc){
-            ids.clear();blocks.clear();lastDoc.clear();
+            ids.clear();lastDoc.clear();
             Node base;
             if(target==path)base=doc;
             else {readXml(body,target);base=body.document_element();}
@@ -280,13 +274,6 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
         auto i=ids.find(clip.textId);
         if(i==ids.end())return W();
         auto element=i->second;
-        for(Node ancestor=element;ancestor;ancestor=ancestor.parent()){
-            W tag=local(ancestor.name());
-            if(!clip.sentence&&(tag==L"sent"||tag==L"sentence"))clip.sentence=block(ancestor);
-            if(tag==L"p"||tag==L"li"||tag==L"line"||tag==L"dt"||tag==L"dd"){
-                clip.paragraph=block(ancestor);break;
-            }
-        }
         auto image=[&](Node n){
             if(!clip.image.empty()||local(n.name())!=L"img")return;
             auto name=attr(n,L"src");
@@ -308,6 +295,7 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
         try{readXml(smil,file);}catch(const Error&){if(issues)issues->report(L"缺少或损坏 SMIL",file);continue;}
         int start=int(book.clips.size());
         std::map<W,int> offsets;
+        std::map<size_t,size_t> groups;
         walk(child(smil.document_element(),L"body"),[&](Node n){
             if(n.attribute(L"id"))offsets[attr(n,L"id")]=int(book.clips.size());
             if(local(n.name())!=L"audio")return;
@@ -315,12 +303,16 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
             Node par=n.parent();
             while(par&&local(par.name())!=L"par")par=par.parent();
             Clip clip{};
+            auto& group=groups[(par?par:n).hash_value()];
+            if(!group)group=++nextPar;
+            clip.par=group;
             clip.anchor=file.substr(root.size())+L"#"+attr(par,L"id")+L"/"+attr(n,L"id");
             try{clip.text=wording(file,attr(child(par,L"text"),L"src"),clip);}catch(const Error&){}
             try{
                 auto begin=attr(n,L"clipBegin"),end=attr(n,L"clipEnd");
                 if(begin.empty())begin=attr(n,L"clip-begin");
                 if(end.empty())end=attr(n,L"clip-end");
+                clip.hasBegin=!begin.empty();
                 clip.begin=begin.empty()?0:timecode(begin);
                 clip.end=end.empty()?0:timecode(end);
                 W src=attr(n,L"src");
@@ -333,6 +325,32 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
             charge(384+2*(clip.textId.size()+clip.image.size()+clip.alt.size()+clip.text.size()+clip.file.size()+clip.anchor.size()));
             book.clips.push_back(std::move(clip));
         });
+        // Infer only shared boundaries within this SMIL. Zero end means EOF.
+        // Keep the original indices for nav points, highlights and bookmarks.
+        int last=-1;
+        for(int i=start;i<int(book.clips.size());++i){
+            auto& c=book.clips[i];
+            if(c.file.empty()){last=-1;continue;}
+            if(last>=0&&book.clips[last].file==c.file){
+                auto& prev=book.clips[last];
+                if(!prev.end&&c.hasBegin&&c.begin>prev.begin)prev.end=c.begin;
+                if(!c.hasBegin){
+                    if(prev.end&&(!c.end||c.end>prev.end))c.begin=prev.end;
+                    else{
+                        if(issues)issues->report(L"同一录音缺少分界时间，无法单独定位",c.anchor);
+                        if(!prev.end&&c.end>prev.begin)prev.end=c.end;
+                        if(!prev.end&&prev.par!=c.par&&!c.text.empty()&&prev.text.size()+c.text.size()<8192){
+                            charge(2*(c.text.size()+1));
+                            prev.text+=L" "+c.text;
+                            c.par=prev.par;
+                        }
+                        c.file.clear();
+                        continue;
+                    }
+                }
+            }
+            last=i;
+        }
         for(auto& [index,id]:targets[file]){
             auto& e=book.entries[index];
             if(!id.empty()&&!offsets.count(id))continue;

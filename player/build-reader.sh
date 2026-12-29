@@ -17,6 +17,7 @@ elif [[ -d art || -d prompts ]]; then
 else
     echo "Developer build without artwork and voice prompts. Do not distribute." >&2
 fi
+$cc-g++ -std=c++17 -O2 -s -static -DUNICODE -D_UNICODE -municode -mwindows plugin-host.cpp -o "$d/DayinPlugins.exe"
 flags=(-std=c++17 -DPUGIXML_WCHAR_MODE -DUNICODE -D_UNICODE -Wall -Wextra -O1 -static -s "$d/audio.o" "$d/pugixml.o")
 $cc-g++ "${flags[@]}" "${resources[@]}" -municode -mwindows main.cpp -lshell32 -lole32 -lcomctl32 -lwinmm -lcomdlg32 -lgdi32 -lsapi -luuid -loleaut32 -lwindowscodecs -o "$d/Dayin.exe"
 $cc-g++ "${flags[@]}" read-test.cpp -o "$d/read-test.exe"

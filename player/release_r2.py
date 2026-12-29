@@ -1,4 +1,4 @@
-"""Build the three R2.6 variants in dists/ on the staging machine."""
+"""Build the three R2.7 variants in dists/ on the staging machine."""
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 from hashlib import sha256
@@ -7,7 +7,7 @@ import sys
 
 root = Path('dists')
 root.mkdir(exist_ok=True)
-core, offline, sample = [root/f'Dayin-R2.6-{name}.zip' for name in
+core, offline, sample = [root/f'Dayin-R2.7-{name}.zip' for name in
                          ('01-Core','02-Offline','03-Instruments')]
 original = Path(sys.argv[1] if len(sys.argv)>1 else '封装文件.zip')
 redistributables = {
@@ -66,6 +66,26 @@ with ZipFile(core,'w',ZIP_DEFLATED,compresslevel=6) as out:
 
 copyfile(core,offline)
 with ZipFile(offline,'a',ZIP_DEFLATED,compresslevel=1) as out:
+    # Separate profiles prevent MSIDE device settings from opening USB in
+    # simulation mode. Keep the original executables out of the core edition.
+    out.write("reader/DayinPlugins.exe","Dayin/legacy/DayinPlugins.exe")
+    with ZipFile(original) as src:
+        prefix="封装文件/Release/daisy/"
+        common=set("Core.dll SSNAPI.dll HJFenci.dll mfc100u.dll mfc70.dll mfc70u.dll msvcp100.dll msvcr100.dll msvcr70.dll con_rule.dat".split())
+        reader=set("MSIDE.exe ViewFrm.dll xmlPerse.dll SSN_FDJ.ini mfcm100u.dll".split())
+        for name in src.namelist():
+            if not name.startswith(prefix) or name.endswith("/"):continue
+            n=name[len(prefix):]
+            if n in reader or ("/" not in n and n.endswith(".wav")):
+                transfer(src,out,name,"daisy/"+n)
+            elif (n in common or n.startswith(("Data/BrailleDB/","dat/","locale/","config/"))
+                  or (n.startswith("plugins/") and n.endswith((".dll",".irf")))):
+                transfer(src,out,name,"daisy/"+n)
+                if n=="config/zh_CN/Core.ini":
+                    config=src.read(name).decode("utf-16").split("[BrailleDisplay]")[0]
+                    assert "[Translate]" in config
+                    out.writestr("Dayin/legacy/"+n,config.encode("utf-16"))
+                else:transfer(src,out,name,"legacy/"+n)
     if staged.is_dir():
         for folder in ('base','small','licenses32'):
             from_stage(out,folder+'/**/*')
@@ -98,10 +118,15 @@ for path in [core,offline,sample]:
         assert len(set(names))==len(names) and z.testzip() is None
         assert sum(n.endswith('.mp3') for n in names)==(75 if path==sample else 0)
         assert sum(n.endswith('.opf') for n in names)==int(path==sample)
-        assert not any(n.endswith('.wav') or 'test.exe' in n for n in names)
+        assert not any((n.endswith('.wav') and not n.startswith('dayin/daisy/')) or 'test.exe' in n for n in names)
         if path==core:
             assert not any(n.startswith(('dayin/base/','dayin/small/','dayin/runtime/')) for n in names)
         else:
+            for required in ("daisy/MSIDE.exe","daisy/ViewFrm.dll","daisy/xmlPerse.dll","legacy/DayinPlugins.exe"):
+                assert z.getinfo("Dayin/"+required).file_size
+            for folder in ("legacy","daisy"):
+                for item in ("SSNAPI.dll","Core.dll","plugins/Braille.dll","con_rule.dat","plugins/Braille/StarLibDriver.dll"):
+                    assert z.getinfo("Dayin/"+folder+"/"+item).file_size
             for model in ('base','small'):
                 for item in 'worker.exe worker32.exe ort32.dll onnxruntime.dll int8.bin int8.onnx units.txt'.split():
                     assert z.getinfo('Dayin/'+model+'/'+item).file_size

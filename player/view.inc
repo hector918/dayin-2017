@@ -24,7 +24,13 @@
     void info(){
         if(!dynamic())return;
         auto& e=publication.entries[current];
-        auto t=segment<0?W(L"缺录音"):L"段落 "+std::to_wstring(segment-e.first+1)+L" / "+std::to_wstring(e.last-e.first);
+        int count=0,at=0;
+        for(int i=e.first;i>=0&&i<e.last;++i){
+            auto group=publication.clips[i].par;
+            if(i==e.first||!group||group!=publication.clips[i-1].par)++count;
+            if(i==segment)at=count;
+        }
+        auto t=segment<0?W(L"缺录音"):L"同步段 "+std::to_wstring(at)+L" / "+std::to_wstring(count);
         t+=playback.halves==2?L"  1×":playback.halves==3?L"  1.5×":L"  2×";
         SendMessageW(status,SB_SETTEXTW,1,(LPARAM)t.c_str());
         SendMessageW(status,SB_SETTEXTW,2,(LPARAM)worker.label());
@@ -71,7 +77,7 @@
         select(row,true,part);return true;
     }
     void checkMenus(){
-        for(auto pair:{std::pair<int,bool>{Braille,displayMode==2},{DirectStar,displayMode==1},{Sim20,displayMode==20},{Sim40,displayMode==40},{ShowTree,sidebar},{Contrast,night},{Voice,prompts},{Continuous,continuous}})
+        for(auto pair:{std::pair<int,bool>{Braille,displayMode==2},{OriginalDots,pref(L"OriginalDots",1)!=0},{DirectStar,displayMode==1},{Sim20,displayMode==20},{Sim40,displayMode==40},{ShowTree,sidebar},{Contrast,night},{Voice,prompts},{Continuous,continuous}})
             CheckMenuItem(GetMenu(window),pair.first,MF_BYCOMMAND|(pair.second?MF_CHECKED:MF_UNCHECKED));
     }
     void layout(){
@@ -126,6 +132,9 @@
             if(e.first<0)paragraph(L"此处缺少录音。");
             for(int j=e.first;j>=0&&j<e.last;j++){
                 const auto& c=publication.clips[j];
+                if(j>e.first&&c.par&&publication.clips[j-1].par==c.par){
+                    ranges.push_back(ranges.back());continue;
+                }
                 ranges.push_back(j==e.first&&c.text==e.title?heading:paragraph(c.text.empty()?L"音频片段":c.text));
             }
             SetWindowTextW(body,s.c_str());
@@ -256,8 +265,14 @@
         case Braille:toggleBraille();break;
         case Sim20:case Sim40:case DirectStar:setDisplay(id==Sim20?20:id==Sim40?40:1);break;
         case DotPrev:case DotNext:case DotCursor:case DotRate:case DotTest:displayAction(id);break;
+        case PluginInfo:pluginInfo();break;
+        case OriginalDots:{
+            remember(L"OriginalDots",!pref(L"OriginalDots",1));
+            if(display.process){int mode=displayMode;displayMode=0;setDisplay(mode);}
+            checkMenus();break;
+        }
         case Legacy:legacyReader();break;
-        case About:MessageBoxW(owner(),L"大音无障碍学习软件 R2.6\n视障学生声音场景融合出版工程\n离线阅读及语音查找",L"关于",MB_OK);break;
+        case About:MessageBoxW(owner(),L"大音无障碍学习软件 R2.7\n视障学生声音场景融合出版工程\n离线阅读及语音查找",L"关于",MB_OK);break;
         case ShowPdf:publicationHelp();break;
         case Open:choose();break;
         case PickFolder:openFolder();break;
@@ -284,19 +299,17 @@
                 int delta=id==Previous?-1:1;
                 int next=segment+delta;
                 auto& clips=publication.clips;
-                auto here=clips[segment].sentence;
+                auto here=clips[segment].par;
                 while(next>=e.first&&next<e.last&&(clips[next].file.empty()||
-                      (here&&clips[next].sentence==here)))next+=delta;
-                if(delta<0&&next>=e.first&&clips[next].sentence)
-                    while(next>e.first&&clips[next-1].sentence==clips[next].sentence&&!clips[next-1].file.empty())--next;
-                if(next>=e.first&&next<e.last)startClip(next,false);
+                      (here&&clips[next].par==here)))next+=delta;
+                if(next>=e.first&&next<e.last)startClip(firstInPar(e.first,next),false);
                 else if(current+delta>=0&&current+delta<size()){
                     for(int i=current+delta;i>=0&&i<size();i+=delta){
                         auto& dest=publication.entries[i];
                         if(dest.first<0)continue;
                         int part=delta<0?dest.last-1:dest.first;
                         for(;part>=dest.first&&part<dest.last;part+=delta){
-                            if(!publication.clips[part].file.empty()){select(i,false,part);return;}
+                            if(!publication.clips[part].file.empty()){select(i,false,firstInPar(dest.first,part));return;}
                         }
                     }
                     say(L"已到边界。",delta<0?CueFirst:CueLast);
@@ -353,7 +366,7 @@
         case Continuous:stop();continuousChosen=true;continuous=!continuous;
             say(continuous?L"连续播放已打开。":L"连续播放已关闭。",continuous?CueContinuous:CueSingle);break;
         case Help:stop();say(L"正在播放按键说明。");cue(CueHelp,true);break;
-        case Guide:stop();MessageBoxW(owner(),L"封面：按住空格说话，左右切曲，上减速，下加速。\n阅读：空格播放或暂停，左右换句，上下换段，Esc 停止。\n按住 Ctrl 时，左右快退快进，上下调音量，加减号调速。\nCtrl+D 添加书签，Ctrl+1 到 5 返回对应书签。",L"无障碍学习软件 · 按键说明",MB_OK);break;
+        case Guide:stop();MessageBoxW(owner(),L"封面：按住空格说话，左右切曲，上减速，下加速。\n阅读：空格播放或暂停，左右换句（同步段），上下换段（标题），Esc 停止。\n按住 Ctrl 时，左右快退快进，上下调音量，加减号调速。\nCtrl+D 添加书签，Ctrl+1 到 5 返回对应书签。",L"无障碍学习软件 · 按键说明",MB_OK);break;
         }
         checkMenus();
     }

@@ -62,8 +62,8 @@ struct Reader {
         auto& c=clips[index];
         runEnd=index+1;
         // Keep one decoder for adjacent intervals to avoid gaps at paragraph boundaries.
-        while(runEnd<e.last&&(full||(c.sentence&&clips[runEnd].sentence==c.sentence))&&
-              clips[runEnd].file==c.file&&clips[runEnd].begin==clips[runEnd-1].end)++runEnd;
+        while(runEnd<e.last&&(full||(c.par&&clips[runEnd].par==c.par))&&
+              clips[runEnd-1].end>0&&clips[runEnd].file==c.file&&clips[runEnd].begin==clips[runEnd-1].end)++runEnd;
         auto end=ULONGLONG(clips[runEnd-1].end);
         auto begin=ULONGLONG(c.begin);
         if(frame>begin&&(!end||frame<end))begin=frame;
@@ -115,10 +115,13 @@ struct Reader {
             bool bad=state==OutputState::FileError;
             if(pendingSection>=0){afterTitle();return;}
             if(bad){say(L"录音不完整。左右键换一首。",CueBroken);}
-            else if(dynamic()&&!playing&&segment>=0&&runEnd<publication.entries[current].last&&
-                    publication.clips[segment].sentence&&publication.clips[runEnd].sentence==publication.clips[segment].sentence&&
-                    !publication.clips[runEnd].file.empty()){
-                startClip(runEnd,false);return;
+            else if(dynamic()&&!playing&&segment>=0){
+                auto& clips=publication.clips;
+                int limit=publication.entries[current].last;
+                while(runEnd<limit&&clips[runEnd].file.empty())++runEnd;
+                if(runEnd<limit&&clips[segment].par&&clips[runEnd].par==clips[segment].par){
+                    startClip(runEnd,false);return;
+                }
             }
             else if(dynamic()&&playing&&runEnd<publication.entries[current].last){
                 int end=publication.entries[current].last;
@@ -141,19 +144,23 @@ struct Reader {
         }
     }
     void paragraph(int step){
-        if(segment>=0){
-            const auto& e=publication.entries[current];
-            const auto& clips=publication.clips;
-            auto here=clips[segment].paragraph;
-            if(here)for(int i=segment+step;i>=e.first&&i<e.last;i+=step){
-                auto id=clips[i].paragraph;
-                if(!id||id==here||clips[i].file.empty())continue;
-                if(step<0)while(i>e.first&&clips[i-1].paragraph==id)--i;
-                while(i<e.last&&clips[i].file.empty())++i;
-                if(i<e.last){select(current,true,i);return;}
-            }
+        if(publication.loose){changeTrack(step);return;}
+        // Reader title navigation stays in this book. The cover changes books.
+        for(int i=current+step;i>=0&&i<size();i+=step){
+            if(publication.entries[i].first>=0){select(i,true);return;}
         }
-        changeTrack(step);
+        if(step<0||continuous){
+            for(int i=0;i<size();++i)if(publication.entries[i].first>=0){select(i,true);return;}
+        }
+        say(L"已到末尾。",CueLast);
+    }
+    int firstInPar(int first,int part)const{
+        const auto& clips=publication.clips;
+        auto group=clips[part].par;
+        if(!group)return part;
+        while(part>first&&clips[part-1].par==group)--part;
+        while(clips[part].file.empty())++part;
+        return part;
     }
     void changeTrack(int step){
         int row=pendingSection>=0?pendingSection:current;

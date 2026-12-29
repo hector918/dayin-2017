@@ -36,7 +36,48 @@ template<class F> F symbol(HMODULE dll,const char* name){
     F fn=nullptr;static_assert(sizeof fn==sizeof address);
     std::memcpy(&fn,&address,sizeof fn);return fn;
 }
+// Original x86 SSNAPI. Only the isolated host enters this path. The old
+// uninitialiser resets the global screen-reader flag even in mini mode, so
+// leave process-wide shutdown to Windows when this disposable host exits.
+struct MiniCore {
+    HANDLE (__cdecl* translate)(wchar_t*,int,int,void*)=nullptr;
+    int (__cdecl* result)(HANDLE,WORD*,int)=nullptr;
+    int (__cdecl* release)(HANDLE)=nullptr;
+    int translator[8]{};
+    bool init(const W& dir,DWORD& plugins){
+        if(!SetDllDirectoryW(dir.c_str()))return false;
+        auto dll=LoadLibraryW((dir+L"SSNAPI.dll").c_str());
+        auto start=symbol<int(__cdecl*)(int)>(dll,"SsnCoreInit");
+        auto info=symbol<int(__cdecl*)(int,void*)>(dll,"SsnGetPlugInInfo");
+        auto get=symbol<int(__cdecl*)(int,int,int*)>(dll,"SsnGetTranslater");
+        translate=symbol<decltype(translate)>(dll,"SsnTranslate");
+        result=symbol<decltype(result)>(dll,"SsnGetTranslateResult");
+        release=symbol<decltype(release)>(dll,"SsnTranslateRelease");
+        if(!start||!info||!get||!translate||!result||!release)return false;
+        if(start(1)!=0)return false;
+        DWORD bit=1;
+        for(int id:{1,2,3,15,29,35,46,49}){
+            int data[4096]{};
+            if(!info(id,data)&&data[0]==id)plugins|=bit;
+            bit<<=1;
+        }
+        return !get(0x804,-1,translator)&&translator[0]>0;
+    }
+    bool convert(W text,Display& out){
+        auto h=translate(text.data(),translator[0],translator[1],nullptr);
+        if(!h||h==INVALID_HANDLE_VALUE)return false;
+        int n=result(h,nullptr,0);
+        if(n<=0||n>200000){release(h);return false;}
+        std::vector<WORD> cells(n+10);
+        int used=result(h,cells.data(),int(cells.size()));
+        release(h);
+        if(used<=0||used>int(cells.size()))return false;
+        for(int i=0;i<used;++i)out.cells.push_back(BYTE(cells[i]));
+        return true;
+    }
+};
 struct Translator {
+    MiniCore core;
     using Translate=int(WINAPI*)(const char*,const wchar_t*,int*,wchar_t*,int*,void*,char*,int*,int*,int*,int);
     Translate convert=nullptr;
     bool init(const W& dir){
@@ -53,6 +94,7 @@ struct Translator {
             for(auto c:s)out.cells.push_back(c>=0x2800&&c<=0x28ff?BYTE(c-0x2800):ascii(c));
             return true;
         }
+        if(core.translate)return core.convert(s,out);
         if(!convert||s.size()>8192)return false;
         int n=int(s.size()),len=n*16+64;
         std::vector<wchar_t> buf(len);
@@ -68,7 +110,7 @@ struct Link {
     bool hardware,encoded;
     wchar_t text[8193];
     BYTE page[40];
-    DWORD offset,total;
+    DWORD offset,total,plugins;
 };
 struct Driver {
     void (__cdecl* show)(const BYTE*)=nullptr;
@@ -87,7 +129,7 @@ struct Driver {
 };
 // Driver calls and translation stay in the child. The parent can kill a
 // stalled USB read without waiting for it in the window procedure.
-inline int child(HANDLE handle)try{
+inline int child(HANDLE handle,bool original=false)try{
     SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX);
     std::unique_ptr<Link,DeviceProcess<Link>::UnmapView> v(
         static_cast<Link*>(MapViewOfFile(handle,FILE_MAP_WRITE,0,0,sizeof(Link))));
@@ -95,10 +137,12 @@ inline int child(HANDLE handle)try{
     wchar_t file[MAX_PATH]{};
     DWORD n=GetModuleFileNameW(nullptr,file,MAX_PATH);
     if(!n||n>=MAX_PATH)return 1;
-    W dir=W(file).substr(0,W(file).find_last_of(L"\\")+1)+L"braille\\";
-    if(!SetCurrentDirectoryW(dir.c_str()))return 2;
+    W dir=W(file).substr(0,W(file).find_last_of(L"\\")+1);
+    W base=dir;
+    dir+=original?L"..\\braille\\":L"braille\\";
+    if(!SetCurrentDirectoryW(original?base.c_str():dir.c_str()))return 2;
     Translator trans;
-    if(!trans.init(dir))return 2;
+    if(original?!trans.core.init(base,v->plugins):!trans.init(dir))return 2;
     Driver driver;
     if(v->hardware&&!driver.open(dir))return 3;
     Display display;
@@ -112,7 +156,10 @@ inline int child(HANDLE handle)try{
             W s(v->text,std::find(v->text,v->text+8192,L'\0'));
             bool encoded=v->encoded;
             InterlockedExchange(&v->input,0);
-            if(!trans.translate(s,display,encoded))InterlockedExchange(&v->error,1);
+            if(!trans.translate(s,display,encoded)){
+                if(original)return 5;
+                InterlockedExchange(&v->error,1);
+            }
             changed=true;
         }
         int key=InterlockedExchange(&v->command,0);
@@ -145,11 +192,11 @@ struct Session:DeviceProcess<Link>{
         reset();dirty=false;next.clear();beat=0;
     }
     ~Session(){close();}
-    bool open(int mode,int mask,int period){
+    bool open(int mode,int mask,int period,const W& host={}){
         close();
         return spawn(L"--dayin-braille",[=](Link& v){
             v.width=mode==20?20:40;v.hardware=mode==1;v.mask=mask;v.period=period;
-        });
+        },host);
     }
     void set(const W& text,bool raw=false){
         next=text.substr(0,8192);encoded=raw;dirty=true;

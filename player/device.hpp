@@ -14,7 +14,7 @@ template<class Request> struct DeviceProcess {
     std::unique_ptr<Request,UnmapView> view;
     ULONGLONG launched=0;
     void reset(){job.reset();process.reset();view.reset();map.reset();}
-    template<class Init> bool spawn(const wchar_t* mode,Init init){
+    template<class Init> bool spawn(const wchar_t* mode,Init init,const std::wstring& executable={}){
         reset();
         wchar_t path[MAX_PATH]{};
         DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);
@@ -29,10 +29,11 @@ template<class Request> struct DeviceProcess {
         decltype(view) v(static_cast<Request*>(MapViewOfFile(shared.get(),FILE_MAP_WRITE,0,0,sizeof(Request))));
         if(!v)return false;
         init(*v);
-        std::wstring cmd=L"\""+std::wstring(path)+L"\" "+mode+L" "+std::to_wstring(reinterpret_cast<uintptr_t>(shared.get()));
+        auto program=executable.empty()?path:executable.c_str();
+        std::wstring cmd=L"\""+std::wstring(program)+L"\" "+mode+L" "+std::to_wstring(reinterpret_cast<uintptr_t>(shared.get()));
         STARTUPINFOW si{};si.cb=sizeof(si);
         PROCESS_INFORMATION pi{};
-        if(!CreateProcessW(path,cmd.data(),nullptr,nullptr,TRUE,CREATE_SUSPENDED|CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi))return false;
+        if(!CreateProcessW(program,cmd.data(),nullptr,nullptr,TRUE,CREATE_SUSPENDED|CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi))return false;
         Handle child(pi.hProcess),thread(pi.hThread);
         SetHandleInformation(shared.get(),HANDLE_FLAG_INHERIT,0);
         if(!AssignProcessToJobObject(group.get(),child.get())||ResumeThread(thread.get())==DWORD(-1)){

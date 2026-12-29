@@ -3,10 +3,36 @@
     Device dots;
     brl::Session display;
     int displayMode=0;
+    bool originalActive=false;
+    W pluginHost()const{return root+L"legacy\\DayinPlugins.exe";}
+    bool openDisplay(int mode,bool original){
+        originalActive=original&&daisy::plainFile(pluginHost());
+        auto mask=pref(L"DotMask",192),period=pref(L"DotPeriod",500);
+        if(originalActive&&display.open(mode,mask,period,pluginHost()))return true;
+        originalActive=false;
+        return display.open(mode,mask,period);
+    }
+    void pluginInfo(){
+        auto v=display.view.get();
+        W status;
+        if(!v)status=daisy::plainFile(pluginHost())?L"请选择模拟或直连点显器以加载插件。":L"未找到原版插件包。";
+        else if(!InterlockedCompareExchange(&v->ready,0,0))status=L"正在启动点显器。";
+        else if(!originalActive)status=L"正在使用 Liblouis 通用盲文。";
+        else{
+            status=L"原版中文盲文。已注册的模块";
+            DWORD bit=1;
+            for(auto name:{L"内建 1",L"内建 2",L"CoreUI",L"语音合成",L"Braille",L"BrailleMetec",L"OSEx",L"StarkLib"}){
+                if(v->plugins&bit)status+=W(L"\n")+name;
+                bit<<=1;
+            }
+        }
+        MessageBoxW(owner(),status.c_str(),L"插件状态",MB_OK);
+    }
     void setDisplay(int mode){
+        if(mode==1&&legacyProcess){say(L"请先关闭原配阅读器。");return;}
         if(displayMode==mode)mode=0;
         display.close();dots.reset();lastLine.clear();
-        bool failed=mode&&mode!=2&&!display.open(mode,pref(L"DotMask",192),pref(L"DotPeriod",500));
+        bool failed=mode&&mode!=2&&!openDisplay(mode,pref(L"OriginalDots",1));
         if(failed)mode=2;
         displayMode=mode;tactile=mode!=0;
         remember(L"Display",mode);
@@ -36,10 +62,23 @@
     W lastLine,picturePath;
     Background<illustrations::Image> loader;
     illustrations::Image picture;
+    Handle legacyProcess;
     void accessibleTick(){
+        if(legacyProcess&&WaitForSingleObject(legacyProcess.get(),0)==WAIT_OBJECT_0){
+            legacyProcess.reset();
+            if(displayMode==1){
+                displayMode=0;setDisplay(1);
+            }
+            if(IsWindowVisible(window))SetFocus(list);
+        }
         if(!display.tick()){
-            setDisplay(2);
-            say(L"点显连接失败，请检查驱动和翻译表。已切换为当前文字。",CueProblem);
+            if(originalActive&&openDisplay(displayMode,false)){
+                display.set(lastLine);
+                say(L"原版点显插件不可用，已切换通用盲文。",CueProblem);
+            }else{
+                setDisplay(2);
+                say(L"点显连接失败，请检查驱动和翻译表。已切换为当前文字。",CueProblem);
+            }
         }
         if(auto* v=display.view.get()){
             if(InterlockedExchange(&v->error,0))say(L"盲文转换失败。",CueProblem);
@@ -93,23 +132,31 @@
     void toggleBraille(){setDisplay(2);}
     void legacyReader(){
         if(!dynamic()||publication.loose){say(L"请先打开 DAISY 教材。");return;}
+        if(legacyProcess){say(L"原配阅读器已经打开。");return;}
+        W bundled=root+L"daisy\\MSIDE.exe";
         wchar_t path[MAX_PATH]{};
         OPENFILENAMEW dialog{};dialog.lStructSize=sizeof dialog;dialog.hwndOwner=window;
         dialog.lpstrTitle=L"请选择已安装的原版 MSIDE.exe，再从原版点显器菜单启用文星";
         dialog.lpstrFilter=L"原配阅读器\0MSIDE.exe\0\0";dialog.lpstrFile=path;dialog.nMaxFile=MAX_PATH;
         dialog.Flags=OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST;
-        if(!GetOpenFileNameW(&dialog))return;
-        W exe=path,dir=daisy::folder(exe);
+        W exe=bundled;
+        if(!daisy::plainFile(exe)){
+            if(!GetOpenFileNameW(&dialog))return;
+            exe=path;
+        }
+        W dir=daisy::folder(exe);
         if(_wcsicmp(exe.c_str()+dir.size(),L"MSIDE.exe")||!daisy::plainFile(exe))return;
         W message=L"即将使用您选择的原版程序打开当前教材。请确认这是可信的出版方程序。\n"+exe;
         if(MessageBoxW(window,message.c_str(),L"文星点显器",MB_YESNO|MB_DEFBUTTON2)!=IDYES)return;
         stop();save();
         W cmd=L"\""+exe+L"\" \""+publication.source+L"\"";
         STARTUPINFOW si{};si.cb=sizeof si;PROCESS_INFORMATION pi{};
-        if(!CreateProcessW(path,cmd.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)){
+        if(displayMode==1)display.close();
+        if(!CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,FALSE,0,nullptr,dir.c_str(),&si,&pi)){
+            if(displayMode==1){displayMode=0;setDisplay(1);}
             MessageBoxW(window,L"原版程序未能启动，请检查原配驱动和运行库。",L"点显器",MB_OK);return;
         }
-        CloseHandle(pi.hProcess);CloseHandle(pi.hThread);
+        legacyProcess.reset(pi.hProcess);CloseHandle(pi.hThread);
     }
     void publicationHelp(){
         for(auto sub:{L"readme.pdf",L"Release\\readme.pdf"}){

@@ -16,7 +16,7 @@
             W name=field(pos),smil=field(pos+1025),text=field(pos+2050);
             W source=publication.source.substr(publication.source.find_last_of(L"\\/")+1);
             if(_wcsicmp(name.c_str(),source.c_str())||text.empty()||smil.find(L'#')==W::npos)continue;
-            W key;bool ambiguous=false;
+            W key;bool ambiguous=false;size_t group=0;
             for(int i=0;i<size()&&!ambiguous;++i){
                 auto& e=publication.entries[i];
                 for(int k=e.first;k>=0&&k<e.last;++k){
@@ -25,6 +25,8 @@
                     auto anchor=c.anchor.substr(0,c.anchor.rfind(L'/'));
                     anchor=anchor.substr(anchor.find_last_of(L"\\/")+1);
                     if(_wcsicmp(anchor.c_str(),smil.c_str()))continue;
+                    if(group&&group==c.par)continue;
+                    group=c.par;
                     if(!key.empty()){ambiguous=true;break;}
                     key=locationKey(i,k);
                 }

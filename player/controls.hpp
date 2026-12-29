@@ -8,7 +8,7 @@ enum { Open=101, Play, Halt, Previous, Next, Zoom, Print, Help, Smaller, Contras
        AddMark, ReadMark, Voice, Model, ChangeBook, Leave, FocusText, ShowTree, UpLevel, DownLevel, Guide, PickFolder, Refresh, PickDisc, Recover,
        PrevSection,NextSection,Rewind,Forward,Slower,Faster,Normal,Quieter,Louder,ResetSize,
        Mark2,Mark3,Mark4,Mark5,SpeakList,TrackMenu,ShowPdf,About,Braille,Legacy,VoiceFaster,VoiceSlower,
-       VoiceLouder,VoiceQuieter,ImportMarks,Sim20,Sim40,DirectStar,DotPrev,DotNext,DotCursor,DotRate,DotTest, LastAction, ShelfBase=1000 };
+       VoiceLouder,VoiceQuieter,ImportMarks,Sim20,Sim40,DirectStar,DotPrev,DotNext,DotCursor,DotRate,DotTest,OriginalDots,PluginInfo, LastAction, ShelfBase=1000 };
 struct Action{int id;const wchar_t* label;};
 static const Action actions[]={{Open,L"打开教材"},{Play,L"播放"},{Halt,L"停止"},
     {Previous,L"上一句"},{Next,L"下一句"},{Zoom,L"放大字体"},
@@ -27,7 +27,7 @@ inline HMENU createMenus(){
         {Faster,L"快放\tCtrl++"},{Slower,L"慢放\tCtrl+-"},{Normal,L"正常语速\tCtrl+N"},
         {Louder,L"增加音量\tCtrl+↑"},{Quieter,L"减少音量\tCtrl+↓"},{Recover,L"恢复声音"},{Continuous,L"连续播放"},{Voice,L"中文提示"},{Model,L"切换识别模型"},
         {VoiceFaster,L"提示语速加快"},{VoiceSlower,L"提示语速减慢"},{VoiceLouder,L"提示音量增大"},{VoiceQuieter,L"提示音量减小"}});
-    group(L"导航(&N)",{{PrevSection,L"上一段\t↑"},{NextSection,L"下一段\t↓"},
+    group(L"导航(&N)",{{PrevSection,L"上一标题\t↑"},{NextSection,L"下一标题\t↓"},
         {Previous,L"上一句\t←"},{Next,L"下一句\t→"},{SpeakList,L"朗读目录"},{UpLevel,L"上一级"},{DownLevel,L"下一级"},{FocusText,L"目录与正文切换"}});
     group(L"书签(&B)",{{AddMark,L"添加书签\tCtrl+D"},{ReadMark,L"书签 1\tCtrl+1"},
         {Mark2,L"书签 2\tCtrl+2"},{Mark3,L"书签 3\tCtrl+3"},{Mark4,L"书签 4\tCtrl+4"},{Mark5,L"书签 5\tCtrl+5"},{ImportMarks,L"导入旧版书签…"}});
@@ -35,7 +35,7 @@ inline HMENU createMenus(){
     group(L"点显器",{{Braille,L"跟随当前文字（需读屏软件）"},{Sim20,L"模拟点显器 20 方"},{Sim40,L"模拟点显器 40 方"},
         {DirectStar,L"文星点显器 40 方（直连）"},{DotPrev,L"上一页盲文"},{DotNext,L"下一页盲文"},
         {DotCursor,L"切换光标形状"},{DotRate,L"切换闪烁速度"},{DotTest,L"测试点显器"},
-        {Legacy,L"使用原配阅读器…"}});
+        {Legacy,L"使用原配阅读器…"},{OriginalDots,L"优先使用原版中文盲文"},{PluginInfo,L"插件状态…"}});
     return bar;
 }
 inline void drawAction(DRAWITEMSTRUCT& d,bool contrast){
