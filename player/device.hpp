@@ -48,7 +48,7 @@ struct DeviceRequest {
     int cue;
     wchar_t phrase[1024];
     int rate,volume;
-    bool tactile;
+    bool tactile,fallbackUsed;
     DWORD count;
     int16_t pcm[MIC_LIMIT];
 };
@@ -95,6 +95,7 @@ inline int deviceChild(HANDLE handle){
     if(v->phrase[0]&&speakLocal(*v))return 0;
     if(v->phrase[0]&&!v->cue)return 2;
     if(v->cue){
+        v->fallbackUsed=v->phrase[0]!=0;
         if(v->cue<CueHelp||v->cue>CueNoVoice)return 2;
         return PlaySoundW(MAKEINTRESOURCEW(v->cue),GetModuleHandleW(nullptr),SND_RESOURCE|SND_SYNC|SND_NODEFAULT)?0:2;
     }

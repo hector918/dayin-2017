@@ -3,7 +3,7 @@
     HIMAGELIST icons{};
     HBITMAP art[9]{};
     int scale=1000,strip=106;
-    bool pausedFull=false,dragging=false,activeIcon=false,initialScan=false;
+    bool paused=false,pausedFull=false,dragging=false,activeIcon=false,initialScan=false;
     ULONGLONG pausedAt=0;
     enum {Power=700,Question,BackTrack,ForwardTrack,Toggle,Progress,Overflow,FileOptions};
     int unit(int n)const{return MulDiv(n,scale,1000);}
@@ -138,10 +138,10 @@
     void playPause(){
         if(!dynamic()){options(false);return;}
         if(playback.process&&pendingSection<0){
-            auto frame=playback.position;bool full=playing;stop();pausedAt=frame;pausedFull=full;say(L"已暂停。",CuePause);return;
+            auto frame=playback.position;bool full=playing;stop();paused=true;pausedAt=frame;pausedFull=full;say(L"已暂停。",CuePause);return;
         }
         int row=pendingSection>=0?pendingSection:current,part=pendingSection>=0?pendingPart:segment;
-        present();select(row,true,part,pausedAt);
+        present();select(row,paused?pausedFull:true,part,pausedAt);
     }
     int rangeStart(){
         int i=segment;
@@ -151,7 +151,7 @@
         return i;
     }
     bool canSeek(){
-        return segment>=0&&pendingSection<0&&(playback.process||pausedAt)&&
+        return segment>=0&&pendingSection<0&&(playback.process||paused)&&
                playback.limit>ULONGLONG(publication.clips[rangeStart()].begin);
     }
     void progress(){
@@ -167,7 +167,7 @@
             int value=0;
             if(canSeek()){
                 auto start=ULONGLONG(publication.clips[rangeStart()].begin);
-                auto pos=pausedAt?pausedAt:playback.position;
+                auto pos=paused?pausedAt:playback.position;
                 if(pos>start)value=int(1000.0*(pos-start)/(playback.limit-start));
             }
             if(SendMessageW(slider,TBM_GETPOS,0,0)!=value)SendMessageW(slider,TBM_SETPOS,TRUE,value);
@@ -181,6 +181,6 @@
         auto frame=start+(playback.limit-start-1)*pos/1000;
         int part=rangeStart();
         while(part+1<runEnd&&ULONGLONG(publication.clips[part+1].begin)<=frame)++part;
-        if(pausedAt){segment=part;pausedAt=frame;showText();}
+        if(paused){segment=part;pausedAt=frame;showText();}
         else select(current,playing,part,frame);
     }

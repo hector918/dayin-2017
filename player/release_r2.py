@@ -1,4 +1,4 @@
-"""Build the three R2.5 variants in dists/ on the staging machine."""
+"""Build the three R2.6 variants in dists/ on the staging machine."""
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 from hashlib import sha256
@@ -7,7 +7,7 @@ import sys
 
 root = Path('dists')
 root.mkdir(exist_ok=True)
-core, offline, sample = [root/f'Dayin-R2.5-{name}.zip' for name in
+core, offline, sample = [root/f'Dayin-R2.6-{name}.zip' for name in
                          ('01-Core','02-Offline','03-Instruments')]
 original = Path(sys.argv[1] if len(sys.argv)>1 else '封装文件.zip')
 redistributables = {
@@ -41,6 +41,19 @@ with ZipFile(core,'w',ZIP_DEFLATED,compresslevel=6) as out:
     out.write('check32.exe','Dayin/support/check32.exe')
     out.write('player/pugixml-LICENSE.md','Dayin/pugixml-LICENSE.md')
     out.writestr('Dayin/data/',b'')
+    out.writestr('Dayin/autorun.inf','[autorun]\r\nOPEN=Dayin.exe\r\nICON=Dayin.exe\r\nLABEL=无障碍阅读系统\r\n'.encode('gbk'))
+    # Only package the known original driver. The ABI test DLL must never ship.
+    with ZipFile(original) as src:
+        driver=src.read('封装文件/Release/daisy/plugins/Braille/StarLibDriver.dll')
+        if sha256(driver).hexdigest()!='a2be6c9e8d6bebd220126d37966bcf19a4b891f0ee13573eb756a9e5f1e6c166':
+            raise ValueError('unexpected StarLibDriver')
+        out.writestr('Dayin/braille/StarLibDriver.dll',driver)
+    for item in ('liblouis.dll COPYING COPYING.LESSER zhcn-cbs.ctb braille-patterns.cti '
+                 'en-ueb-chardefs.uti en-ueb-g1.ctb en-ueb-math.ctb latinLetterDef6Dots.uti '
+                 'latinUppercaseComp6.uti spaces.uti').split():
+        out.write('reader/braille/'+item,'Dayin/braille/'+item)
+    out.write('player/build-braille.sh','Dayin/braille/build-braille.sh')
+    out.write('player/Braille.txt','Dayin/braille/README.txt')
     for source, dest in [('R2.txt','README.txt'),('Publisher.txt','Publisher.txt'),('R2Check.cmd','Check.cmd')]:
         data = (Path('player')/source).read_text(encoding='utf-8-sig').replace('\n','\r\n')
         out.writestr('Dayin/'+dest,data.encode('ascii' if dest.endswith('.cmd') else 'utf-8-sig'))
@@ -98,3 +111,10 @@ for path in [core,offline,sample]:
         print(path,len(items),path.stat().st_size,'unpacked',sum(i.file_size for i in z.infolist()))
     checksums.append(digest(path)+'  '+path.name+'\n')
 (root/'SHA256.txt').write_text(''.join(checksums),encoding='ascii')
+
+# Keep the matching, unmodified Liblouis source beside the three internal archives.
+source = Path('liblouis_3.24.0.orig.tar.gz')
+if digest(source) != '02360230cf5c1fe7dcec59c41a3e74bc283548b0de637963760fa8fad9cd0c39':
+    raise ValueError(source)
+(root/'sources').mkdir(exist_ok=True)
+copyfile(source,root/'sources'/source.name)

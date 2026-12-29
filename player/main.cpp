@@ -1,6 +1,7 @@
 #define _WIN32_WINNT 0x0601
 #define NOMINMAX
 #include <stdexcept>
+#include <deque>
 #include "worker.hpp"
 #include "models.hpp"
 #include "sound.hpp"
@@ -13,6 +14,7 @@
 #include <shellapi.h>
 #include "search.hpp"
 #include "picture.hpp"
+#include "braille.hpp"
 #include <windows.h>
 
 namespace {
@@ -27,7 +29,7 @@ struct Reader {
     std::wstring root;
     bool welcomePending=false,greetingWait=false,greetingFull=false;
     void stop(){
-        pausedFull=false;pausedAt=0;welcomePending=greetingWait=false;
+        cancelSpeech();menuVoice.reset();paused=pausedFull=false;pausedAt=0;welcomePending=greetingWait=false;
         prompt.reset();
         books.cancel();pendingSection=-1;retry.clear();deviceLost=false;
         playback.reset();
@@ -47,6 +49,8 @@ struct Reader {
 #include "view.inc"
 #include "speech.inc"
 #include "home.inc"
+#include "narration.inc"
+#include "marks.inc"
     void startClip(int index,bool full,ULONGLONG frame=0){
         stop();
         auto& e=publication.entries[current];
@@ -58,7 +62,8 @@ struct Reader {
         auto& c=clips[index];
         runEnd=index+1;
         // Keep one decoder for adjacent intervals to avoid gaps at paragraph boundaries.
-        while(full&&runEnd<e.last&&clips[runEnd].file==c.file&&clips[runEnd].begin==clips[runEnd-1].end)++runEnd;
+        while(runEnd<e.last&&(full||(c.sentence&&clips[runEnd].sentence==c.sentence))&&
+              clips[runEnd].file==c.file&&clips[runEnd].begin==clips[runEnd-1].end)++runEnd;
         auto end=ULONGLONG(clips[runEnd-1].end);
         auto begin=ULONGLONG(c.begin);
         if(frame>begin&&(!end||frame<end))begin=frame;
@@ -96,7 +101,7 @@ struct Reader {
         }
         if(state==OutputState::Running&&!seekingCue){prompt.reset();seekingCue=true;}
         if(state==OutputState::Running&&now-started>10000&&started)retry.clear();
-        if(state!=OutputState::Idle&&dynamic()&&playing&&segment>=0){
+        if(state!=OutputState::Idle&&dynamic()&&segment>=0&&pendingSection<0){
             auto frame=playback.position;
             int old=segment;
             while(segment+1<runEnd&&frame>=ma_uint64(publication.clips[segment+1].begin))++segment;
@@ -110,6 +115,11 @@ struct Reader {
             bool bad=state==OutputState::FileError;
             if(pendingSection>=0){afterTitle();return;}
             if(bad){say(L"录音不完整。左右键换一首。",CueBroken);}
+            else if(dynamic()&&!playing&&segment>=0&&runEnd<publication.entries[current].last&&
+                    publication.clips[segment].sentence&&publication.clips[runEnd].sentence==publication.clips[segment].sentence&&
+                    !publication.clips[runEnd].file.empty()){
+                startClip(runEnd,false);return;
+            }
             else if(dynamic()&&playing&&runEnd<publication.entries[current].last){
                 int end=publication.entries[current].last;
                 while(runEnd<end&&publication.clips[runEnd].file.empty())++runEnd;
@@ -122,10 +132,28 @@ struct Reader {
                 if(i<size()){select(i,true);return;}
                 say(L"播放结束。",CueFinish);
             }
+            else if(playing&&continuous&&publication.loose&&std::find(paths.begin(),paths.end(),publication.source)!=paths.end()){
+                changeTrack(1);
+            }
             else if(playing)say(L"播放结束。",CueFinish);
             else if(welcomePending){welcomePending=false;if(greeting.empty())cue(CueWelcome);else narrate(greeting,CueWelcome);}
             playing=false;
         }
+    }
+    void paragraph(int step){
+        if(segment>=0){
+            const auto& e=publication.entries[current];
+            const auto& clips=publication.clips;
+            auto here=clips[segment].paragraph;
+            if(here)for(int i=segment+step;i>=e.first&&i<e.last;i+=step){
+                auto id=clips[i].paragraph;
+                if(!id||id==here||clips[i].file.empty())continue;
+                if(step<0)while(i>e.first&&clips[i-1].paragraph==id)--i;
+                while(i<e.last&&clips[i].file.empty())++i;
+                if(i<e.last){select(current,true,i);return;}
+            }
+        }
+        changeTrack(step);
     }
     void changeTrack(int step){
         int row=pendingSection>=0?pendingSection:current;
@@ -152,10 +180,10 @@ struct Reader {
         if(!canSeek()){say(L"请先播放。");return;}
         int part=rangeStart();
         auto lo=ULONGLONG(publication.clips[part].begin);
-        auto pos=pausedAt?pausedAt:playback.position;
+        auto pos=paused?pausedAt:playback.position;
         auto dest=ULONGLONG(std::clamp<LONGLONG>(LONGLONG(pos)+seconds*44100,LONGLONG(lo),LONGLONG(playback.limit-1)));
         while(part+1<runEnd&&ULONGLONG(publication.clips[part+1].begin)<=dest)++part;
-        if(pausedAt){segment=part;pausedAt=dest;showText();}
+        if(paused){segment=part;pausedAt=dest;showText();}
         else select(current,playing,part,dest);
     }
     static int shortcut(WPARAM code){
@@ -202,7 +230,7 @@ struct Reader {
         if(reader){
             if(key==VK_SPACE)playPause();
             else if(key==VK_LEFT||key==VK_RIGHT)action(key==VK_LEFT?Previous:Next);
-            else changeTrack(key==VK_UP?-1:1);
+            else paragraph(key==VK_UP?-1:1);
         }else if(key==VK_SPACE)end();
         else if(dynamic()&&!recording){
             if(key==VK_LEFT||key==VK_RIGHT)changeTrack(key==VK_LEFT?-1:1);
@@ -218,6 +246,8 @@ struct Reader {
         worker.init(root);
         window=w;
         makeView(w);
+        auto mode=pref(L"Display",0);
+        if(mode==1||mode==20||mode==40||mode==2)setDisplay(int(mode));
         int argc=0;auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
         W path=argc>1?argv[1]:L"";
         if(argv)LocalFree(argv);
@@ -235,6 +265,7 @@ LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp){
     try{
         auto& r=*app;
         switch(msg){
+        case WM_MENUSELECT:r.menuSpeech(wp,lp);break;
         case WM_CREATE:r.init(w);return 0;
         case WM_SIZE:r.layout();return 0;
         case WM_DRAWITEM:
@@ -279,7 +310,7 @@ LRESULT CALLBACK dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp){
                 r.stop();ShowWindow(w,SW_HIDE);ShowWindow(r.home,SW_RESTORE);SetForegroundWindow(r.home);
             }else DestroyWindow(w);
             return 0;
-        case WM_DESTROY:KillTimer(w,1);r.stop();PostQuitMessage(0);return 0;
+        case WM_DESTROY:r.display.close();KillTimer(w,1);r.stop();PostQuitMessage(0);return 0;
         }
     }catch(...){
         app->stop();
@@ -300,15 +331,7 @@ LRESULT CALLBACK homeDispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         case WM_HSCROLL:if(HWND(lp)==r.slider)r.seek(LOWORD(wp));return 0;
         case WM_ACTIVATEAPP:if(!wp)r.held=0;break;
         case WM_CONTEXTMENU:r.options(false);return 0;
-        case WM_MENUSELECT:{
-            auto flags=HIWORD(wp);
-            if(lp&&r.prompts&&!r.recording&&!(flags&MF_SEPARATOR)){
-                wchar_t label[160]{};
-                if(GetMenuStringW(HMENU(lp),LOWORD(wp),label,160,(flags&MF_POPUP)?MF_BYPOSITION:MF_BYCOMMAND))
-                    r.narrate(label);
-            }
-            break;
-        }
+        case WM_MENUSELECT:r.menuSpeech(wp,lp);break;
         case WM_APP+22:r.trackList();return 0;
         case WM_COMMAND:
             if(LOWORD(wp)>=ShelfBase){
@@ -334,12 +357,27 @@ LRESULT CALLBACK homeDispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp){
 }
 }
 int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR args,int show) try {
+    constexpr wchar_t brlArg[]=L"--dayin-braille ";
+    if(!wcsncmp(args,brlArg,std::size(brlArg)-1))
+        return brl::child(reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(args+std::size(brlArg)-1,nullptr,10))));
     constexpr wchar_t deviceArg[]=L"--dayin-device ";
     if(!wcsncmp(args,deviceArg,std::size(deviceArg)-1))
         return deviceChild(reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(args+std::size(deviceArg)-1,nullptr,10))));
     constexpr wchar_t outputArg[]=L"--dayin-output ";
     if(!wcsncmp(args,outputArg,std::size(outputArg)-1))
         return outputChild(reinterpret_cast<HANDLE>(static_cast<uintptr_t>(_wcstoui64(args+std::size(outputArg)-1,nullptr,10))));
+    Handle singleton;
+    if(!GetEnvironmentVariableW(L"DAYIN_UI_TEST",nullptr,0)){
+        HANDLE lock=CreateMutexW(nullptr,FALSE,L"dayin");
+        bool duplicate=GetLastError()==ERROR_ALREADY_EXISTS;
+        singleton.reset(lock);
+        if(duplicate){
+            HWND old=FindWindowW(L"DayinReader",nullptr);
+            if(!old||!IsWindowVisible(old))old=FindWindowW(L"DayinHome",nullptr);
+            if(old){if(IsIconic(old))ShowWindowAsync(old,SW_RESTORE);SetForegroundWindow(old);}
+            return 0;
+        }
+    }
     SetErrorMode(SEM_FAILCRITICALERRORS);
     OleInitialize(nullptr);
     SetProcessDPIAware();

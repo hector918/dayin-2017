@@ -14,7 +14,7 @@ namespace daisy {
 using W=std::wstring;
 using Node=pugi::xml_node;
 using Frame=long long;
-struct Clip { W file,text; Frame begin,end; W anchor; W image{},alt{}; };
+struct Clip { W file,text; Frame begin,end; W anchor; W image{},alt{},textId{};size_t paragraph=0,sentence=0; };
 struct Entry { W title,key; int parent; unsigned depth; int first=-1,last=-1; };
 struct Book { W source, title,uid,announcement; bool loose=false,legacy=false; int skipped=0; std::vector<Entry> entries; std::vector<Clip> clips; };
 struct Error:std::runtime_error { Error():runtime_error("Invalid publication"){} };
@@ -131,7 +131,7 @@ inline std::vector<W> discover(const W& root,const std::atomic<bool>* cancel=nul
 
     std::vector<W> found;
     int budget=4096;
-    std::function<void(W,int)> scan=[&](W dir,int depth){
+    std::function<void(W,int,bool)> scan=[&](W dir,int depth,bool inside){
         if(cancel&&*cancel)return;
         auto issue=[&](const W& reason){if(issues)issues->report(reason,dir);};
         if(depth>12){issue(L"目录超过 12 层");return;}
@@ -165,11 +165,10 @@ inline std::vector<W> discover(const W& root,const std::atomic<bool>* cancel=nul
             }else if(track(name))music=true;
         }while(FindNextFileW(h,&item));
         if(GetLastError()!=ERROR_NO_MORE_FILES)issue(L"目录枚举中断");
-        if(structured)return;
-        if(music){if(found.size()>=1024){issue(L"超过 1024 册");return;}found.push_back(dir);}
-        for(auto& d:dirs)scan(d,depth+1);
+        if(!structured&&!inside&&music){if(found.size()>=1024){issue(L"超过 1024 册");return;}found.push_back(dir);}
+        for(auto& d:dirs)scan(d,depth+1,inside||structured);
     };
-    scan(root,0);std::sort(found.begin(),found.end());return found;
+    scan(root,0,false);std::sort(found.begin(),found.end());return found;
 }
 inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* issues=nullptr){
     Book book;book.source=path;
@@ -257,22 +256,37 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
     }
     if(book.entries.empty()||spine.size()>20000)throw Error();
     W lastDoc;
+    size_t nextBlock=0;
+    std::map<size_t,size_t> blocks;
+    auto block=[&](Node node){
+        auto& number=blocks[node.hash_value()];
+        if(!number)number=++nextBlock;
+        return number;
+    };
     pugi::xml_document body;
     std::map<W,Node> ids;
     auto wording=[&](const W& file,const W& ref,Clip& clip){
         if(ref.empty())return W();
         W target=resolve(root,file,ref);
         if(target!=lastDoc){
-            ids.clear();lastDoc.clear();
+            ids.clear();blocks.clear();lastDoc.clear();
             Node base;
             if(target==path)base=doc;
             else {readXml(body,target);base=body.document_element();}
             walk(base,[&](Node n){if(n.attribute(L"id"))ids[attr(n,L"id")]=n;});
             lastDoc=target;
         }
-        auto i=ids.find(fragment(ref));
+        clip.textId=fragment(ref);
+        auto i=ids.find(clip.textId);
         if(i==ids.end())return W();
         auto element=i->second;
+        for(Node ancestor=element;ancestor;ancestor=ancestor.parent()){
+            W tag=local(ancestor.name());
+            if(!clip.sentence&&(tag==L"sent"||tag==L"sentence"))clip.sentence=block(ancestor);
+            if(tag==L"p"||tag==L"li"||tag==L"line"||tag==L"dt"||tag==L"dd"){
+                clip.paragraph=block(ancestor);break;
+            }
+        }
         auto image=[&](Node n){
             if(!clip.image.empty()||local(n.name())!=L"img")return;
             auto name=attr(n,L"src");
@@ -316,7 +330,7 @@ inline Book load(const W& path,const std::atomic<bool>* cancel=nullptr,Issues* i
                     else if(issues)issues->report(L"缺少音频",audio);
                 }else if(issues)issues->report(L"音频引用或时间无效",clip.anchor);
             }catch(const Error&){if(issues)issues->report(L"音频路径或时间无效",clip.anchor);}
-            charge(320+2*(clip.image.size()+clip.alt.size()+clip.text.size()+clip.file.size()+clip.anchor.size()));
+            charge(384+2*(clip.textId.size()+clip.image.size()+clip.alt.size()+clip.text.size()+clip.file.size()+clip.anchor.size()));
             book.clips.push_back(std::move(clip));
         });
         for(auto& [index,id]:targets[file]){

@@ -10,7 +10,7 @@
 
 阅读窗口按空格播放或暂停，Esc 停止，左右换句，上下换段。Ctrl 加左右快退或快进 5 秒，Ctrl 加上下调音量。Ctrl+D 在当前教材依次保存五个书签，Ctrl+1 至 5 返回。正文高亮跟随教材的 SMIL 时间片段。
 
-封面能识别“播放、开始、暂停、继续、上一首、下一首”。动态目录与同名候选朗读使用本机中文 SAPI 语音。点显器菜单提供读屏文字跟随、可选 NVDA 消息与原配阅读器入口。文星设备仍需原配软件和驱动。
+封面能识别“播放、开始、暂停、继续、上一首、下一首”。动态目录与同名候选朗读使用本机中文 SAPI 语音。点显器菜单提供读屏文字跟随、可选 NVDA 消息与原配阅读器入口。支持 20 方和 40 方模拟点显，文星 40 方直连需原厂驱动和 USB 环境。设备通信未经真机验证。
 
 ## 构建
 
@@ -22,6 +22,8 @@ bash player/build-reader.sh
 
 输出位于 `out/engine-dev/`，主程序为 `Dayin.exe`，教材检查工具为 `CheckBooks.exe`。将自己的教材放到程序旁的 `data` 或 `Release/data` 目录。没有识别模型时可以通过方向键听书。
 
+中文点显使用动态加载的 Liblouis 和 zhcn-cbs.ctb。构建见 player/build-braille.sh，原配文星 DLL 从授权原包提取。player/mock-display.cpp 仅供隔离测试使用，不能放进发行包。
+
 公开仓库只提供源码。默认构建缺少出版方图像和语音提示，仅供开发验证。正式版本须先备齐 `player/art`、`player/prompts` 两个资源目录，文件清单见 `player/prompts.rc`。请勿将缺少语音提示的构建用于学生。模型、运行包、原始教材和实测资料另行管理。
 
 ## 目录
@@ -31,3 +33,11 @@ bash player/build-reader.sh
 - `lab` 包含 Windows 环境检查工具。
 
 主程序以兼容 Windows 7、10、11 为目标。已在 Windows 10 虚拟机进行功能回归，原生 Windows 7、11 和实体辅助设备仍待验收。第三方组件的许可见各自的源码及许可文件。
+
+### R2.6 回归
+
+在隔离测试目录中运行 reader-test.exe。可选图文用例使用 test.bmp。可选书签用例使用 sample/ncc.html，单个 h1 指向 001.smil#tcp1，三个 par 依次引用正文 dtb1、dtb2、dtb3。前两句同一 p，第三句另起一段，音频文件须存在。测试验证上下换段、左右换句以及导入 .bm 后再次导入不会覆盖。
+
+测试目录放入 braille 组件后会验证中文转换和 20 方翻页。测试 40 方硬件回传时仅在隔离目录中使用 i686 MinGW-w64 将 mock-display.cpp 编为名为 StarLibDriver.dll 的测试 DLL，并设置 DAYIN_MOCK_DISPLAY=1。请勿替换正式目录中的驱动。
+
+内部打包需要原版封装文件和 liblouis_3.24.0.orig.tar.gz。release_r2.py 从原包按哈希核对并读取文星驱动，输出三个 ZIP、校验文件和配套开源代码。动态提示依赖本地中文 SAPI。旧目录与教材在授权的本地环境中管理。

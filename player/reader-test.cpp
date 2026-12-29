@@ -7,6 +7,7 @@ int wmain(int argc,wchar_t** argv){
     setbuf(stdout,nullptr);
     if(argc==3){
         auto h=(HANDLE)(uintptr_t)_wcstoui64(argv[2],nullptr,10);
+        if(!wcscmp(argv[1],L"--dayin-braille"))return brl::child(h);
         if(!wcscmp(argv[1],L"--dayin-output")){
             OutputView v(static_cast<OutputRequest*>(MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(OutputRequest))));
             if(!v)return 2;
@@ -19,7 +20,7 @@ int wmain(int argc,wchar_t** argv){
             DeviceRequest* v=(DeviceRequest*)MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(DeviceRequest));
             if(!v)return 3;
             if(v->cue==CueSlow){Sleep(30000);return 0;}
-            if(v->cue)return 0;
+            if(v->cue||v->phrase[0])return 0;
             int mode=GetEnvironmentVariableW(L"DAYIN_STALL_TEST",nullptr,0);
             if(mode){Sleep(30000);return 3;}
             if(GetEnvironmentVariableW(L"DAYIN_SHORT_TEST",nullptr,0)){v->count=500;return 0;}
@@ -146,11 +147,58 @@ int wmain(int argc,wchar_t** argv){
     r.stop();r.search(L"天气");active(L"雷声");
     puts("name, qualified duplicate, cross-book and folder search OK");
     r.stop();
-    for(int i=0;i<100;i++){
+    for(int i=0;i<(GetEnvironmentVariableW(L"DAYIN_QUICK",nullptr,0)?1:100);i++){
         r.search(L"笛子");r.stop();r.search(L"雷声");
         active(L"雷声");r.stop();
     }
-    puts("100 cancel/replace cycles OK");
+    puts("cancel/replace cycles OK");
+    r.playPause();wait([&]{return r.canSeek();});
+    r.playPause();r.jump(-5);assert(r.paused&&r.pausedAt==0&&r.canSeek());
+    r.jump(5);assert(!r.playback.process&&r.pausedAt==220500);
+    r.stop();r.queueText(L"第一句\n第二句\n第三句",CueWelcome);
+    assert(r.sequencing&&r.phrases.size()==2&&r.prompt.view&&std::wstring(r.prompt.view->phrase)==L"第一句");
+    wait([&]{return !r.sequencing;});
+    r.search(L"我想听第一期");assert(r.sequencing&&!r.phrases.empty()&&r.phrases[0].find(L"乐器")!=std::wstring::npos);
+    r.stop();assert(r.phrases.empty()&&!r.pendingBook);
+    assert(r.index&&r.index->find(L"搜索曲目笛").row==0);
+    puts("zero frame pause, spoken directory, queue and cancellation OK");
+    if(daisy::plainFile(r.root+L"sample\\ncc.html")){
+        auto demo=daisy::load(r.root+L"sample\\ncc.html");
+        assert(demo.clips.size()==3&&demo.clips[0].paragraph&&demo.clips[0].paragraph==demo.clips[1].paragraph&&demo.clips[1].paragraph!=demo.clips[2].paragraph);
+        r.install(demo,0);
+        r.paragraph(1);assert(r.segment==2);
+        r.paragraph(-1);assert(r.segment==0);
+        r.action(Next);assert(r.segment==1);
+        std::vector<char> bm(15464);
+        memcpy(bm.data()+20,"ncc.html",9);memcpy(bm.data()+1045,"001.smil#tcp2",14);memcpy(bm.data()+2070,"dtb2",5);
+        assert(r.importRecords(bm)==1&&r.importRecords(bm)==0);
+        r.action(ReadMark);assert(r.segment==1);
+        puts("NCC sentence, paragraph and legacy mark OK");
+    }
+    r.stop();
+    brl::Display cells;cells.width=20;cells.cells.assign(41,1);
+    assert(!cells.key(42)&&cells.key(45)&&cells.key(45)&&!cells.key(45));
+    assert(cells.page()[0]==1&&!cells.page()[1]&&cells.key(1)&&cells.page(192)[0]==193);
+    assert(cells.key(42)&&cells.offset==20&&brl::ascii(0xf8f5)==0);
+    if(daisy::plainFile(r.root+L"braille\\liblouis.dll")){
+        auto check=[&](int width,int first,int second){
+            wchar_t s[64]{};GetWindowTextW(r.line,s,64);
+            return int(wcslen(s))==width&&s[0]==0x2800+first&&s[1]==0x2800+second;
+        };
+        r.setDisplay(20);r.sendText(L"中国乐器");
+        wait([&]{return check(20,12,50);});
+        puts("Chinese Common Braille and simulated 20-cell display OK");
+        r.display.set(std::wstring(20,L'A')+L"B",true);wait([&]{return check(20,1,1);});
+        r.action(DotNext);wait([&]{return check(20,3,0);});
+        r.action(DotPrev);wait([&]{return check(20,1,1);});
+        r.display.set(L"");wait([&]{return check(20,0,0);});
+        if(GetEnvironmentVariableW(L"DAYIN_MOCK_DISPLAY",nullptr,0)){
+            r.setDisplay(1);r.display.set(std::wstring(40,L'A')+L"B",true);
+            wait([&]{return check(40,3,0);});
+            puts("40-cell mock driver output and hardware page key OK");
+        }
+        r.setDisplay(0);
+    }
     DestroyWindow(w);app.reset();OleUninitialize();
     RegDeleteKeyW(HKEY_CURRENT_USER,L"Software\\Dayin\\ReaderTest");
     return 0;

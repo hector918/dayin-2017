@@ -16,22 +16,10 @@
     }
     int voiceRate=0,voiceVolume=90;
     void narrate(const W& phrase,int fallback=0,bool force=false){
-        say(phrase.c_str());
+        say(phrase.c_str());sendText(phrase);
         if(!phrase.empty()&&(force||prompts)&&!recording){
             if(!prompt.speak(phrase,voiceRate,voiceVolume,fallback)&&fallback)cue(fallback,true);
         }
-    }
-    W directoryText(){
-        if(!dynamic())return L"请先打开教材。";
-        int parent=publication.entries[current].parent;
-        if(current+1<size()&&publication.entries[current+1].parent==current)parent=current;
-        W result=parent<0?L"目录。":publication.entries[parent].title+L"包含。";
-        int total=0;
-        for(auto& e:publication.entries)if(e.parent==parent){
-            if(++total>12||result.size()>210){result+=L"还有更多。";break;}
-            result+=e.title.substr(0,36)+L"。";
-        }
-        return result;
     }
     void info(){
         if(!dynamic())return;
@@ -83,7 +71,7 @@
         select(row,true,part);return true;
     }
     void checkMenus(){
-        for(auto pair:{std::pair<int,bool>{Braille,tactile},{ShowTree,sidebar},{Contrast,night},{Voice,prompts},{Continuous,continuous}})
+        for(auto pair:{std::pair<int,bool>{Braille,displayMode==2},{DirectStar,displayMode==1},{Sim20,displayMode==20},{Sim40,displayMode==40},{ShowTree,sidebar},{Contrast,night},{Voice,prompts},{Continuous,continuous}})
             CheckMenuItem(GetMenu(window),pair.first,MF_BYCOMMAND|(pair.second?MF_CHECKED:MF_UNCHECKED));
     }
     void layout(){
@@ -224,7 +212,7 @@
         if(greet){
             current=row;segment=part;showText();
             greetingWait=true;greetingFull=restored||publication.loose;
-            narrate(greeting,CueWelcome);return;
+            queueText(greeting,CueWelcome);return;
         }
         announce(row,part,restored||publication.loose);
     }
@@ -266,8 +254,10 @@
         if(nodes.empty()&&id!=PickFolder&&id!=Refresh&&id!=PickDisc&&id!=Open&&id!=ChangeBook&&id!=Help&&id!=Leave&&id!=Guide&&id!=ShowPdf&&id!=About&&id!=Voice)return;
         switch(id){
         case Braille:toggleBraille();break;
+        case Sim20:case Sim40:case DirectStar:setDisplay(id==Sim20?20:id==Sim40?40:1);break;
+        case DotPrev:case DotNext:case DotCursor:case DotRate:case DotTest:displayAction(id);break;
         case Legacy:legacyReader();break;
-        case About:MessageBoxW(owner(),L"大音无障碍学习软件 R2.5\n视障学生声音场景融合出版工程\n离线阅读及语音查找",L"关于",MB_OK);break;
+        case About:MessageBoxW(owner(),L"大音无障碍学习软件 R2.6\n视障学生声音场景融合出版工程\n离线阅读及语音查找",L"关于",MB_OK);break;
         case ShowPdf:publicationHelp();break;
         case Open:choose();break;
         case PickFolder:openFolder();break;
@@ -281,7 +271,7 @@
         case Print:printSection();break;
         case Play:playPause();break;
         case Halt:stop();SendMessageW(body,EM_SETSEL,-1,0);say(L"已停止。",CueStop);break;
-        case PrevSection:case NextSection:changeTrack(id==PrevSection?-1:1);break;
+        case PrevSection:case NextSection:paragraph(id==PrevSection?-1:1);break;
         case ResetSize:point=12;remember(L"Size",point);appearance();break;
         case Slower:case Faster:case Normal:rate(id==Normal?-2:id==Slower?-1:1);break;
         case Forward:case Rewind:jump(id==Forward?5:-5);break;
@@ -293,7 +283,12 @@
                 const auto& e=publication.entries[current];
                 int delta=id==Previous?-1:1;
                 int next=segment+delta;
-                while(next>=e.first&&next<e.last&&publication.clips[next].file.empty())next+=delta;
+                auto& clips=publication.clips;
+                auto here=clips[segment].sentence;
+                while(next>=e.first&&next<e.last&&(clips[next].file.empty()||
+                      (here&&clips[next].sentence==here)))next+=delta;
+                if(delta<0&&next>=e.first&&clips[next].sentence)
+                    while(next>e.first&&clips[next-1].sentence==clips[next].sentence&&!clips[next-1].file.empty())--next;
                 if(next>=e.first&&next<e.last)startClip(next,false);
                 else if(current+delta>=0&&current+delta<size()){
                     for(int i=current+delta;i>=0&&i<size();i+=delta){
@@ -328,7 +323,7 @@
             if(publication.loose)trackList();
             else say(L"请在左侧选择普通音频文件夹。",CueFolder);
             break;
-        case SpeakList:stop();narrate(directoryText(),CueNoVoice,true);break;
+        case SpeakList:readDirectory();break;
         case VoiceFaster:case VoiceSlower:case VoiceLouder:case VoiceQuieter:
             if(id==VoiceFaster||id==VoiceSlower)voiceRate=std::clamp(voiceRate+(id==VoiceFaster?1:-1),-5,5);
             else voiceVolume=std::clamp(voiceVolume+(id==VoiceLouder?10:-10),10,100);
@@ -342,6 +337,7 @@
         case FocusText:if(GetFocus()==body&&!sidebar){sidebar=true;layout();}
             SetFocus(GetFocus()==body?list:body);break;
         case ShowTree:sidebar=!sidebar;layout();SetFocus(sidebar?list:body);break;
+        case ImportMarks:importBookmarks();break;
         case AddMark:{
             markSlot=1+int(pref(identity+L".slot",prefText((identity+L".bookmark2").c_str()).empty()?0:1)%5);
             if(save(true)){

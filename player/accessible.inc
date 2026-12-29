@@ -1,10 +1,56 @@
     HWND illustration{},line{};
     bool tactile=false;
     Device dots;
+    brl::Session display;
+    int displayMode=0;
+    void setDisplay(int mode){
+        if(displayMode==mode)mode=0;
+        display.close();dots.reset();lastLine.clear();
+        bool failed=mode&&mode!=2&&!display.open(mode,pref(L"DotMask",192),pref(L"DotPeriod",500));
+        if(failed)mode=2;
+        displayMode=mode;tactile=mode!=0;
+        remember(L"Display",mode);
+        layout();checkMenus();SetWindowTextW(line,L"");
+        if(tactile)follow();
+        if(IsWindowVisible(window))SetFocus(tactile?line:body);
+        if(failed){say(L"点显启动失败，已切换当前文字。",CueProblem);return;}
+        say(mode==1?L"正在连接文星点显器。":mode==2?L"点显文字跟随已开启。":mode?L"已开启模拟点显器。":L"点显已关闭。");
+    }
+    void displayAction(int id){
+        auto v=display.view.get();
+        if(!v){say(L"请先选择文星或模拟点显器。");return;}
+        if(id==DotTest){
+            lastLine.clear();display.set(L"ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890ABCDNEXT",true);
+            say(L"已输出测试点阵，请翻页检查。");
+        }else if(id==DotRate){
+            LONG period=v->period==500?250:v->period==250?1000:500;
+            InterlockedExchange(&v->period,period);remember(L"DotPeriod",period);
+            say(period==250?L"快速闪烁":period==500?L"正常闪烁":L"慢速闪烁");
+        }else if(id==DotCursor){
+            LONG mask=v->mask==192?255:v->mask==255?0:192;
+            InterlockedExchange(&v->mask,mask);remember(L"DotMask",mask);
+            InterlockedExchange(&v->command,1);
+            say(mask==255?L"块状光标":mask?L"下划线光标":L"隐藏光标");
+        }else InterlockedExchange(&v->command,id==DotPrev?42:45);
+    }
     W lastLine,picturePath;
     Background<illustrations::Image> loader;
     illustrations::Image picture;
     void accessibleTick(){
+        if(!display.tick()){
+            setDisplay(2);
+            say(L"点显连接失败，请检查驱动和翻译表。已切换为当前文字。",CueProblem);
+        }
+        if(auto* v=display.view.get()){
+            if(InterlockedExchange(&v->error,0))say(L"盲文转换失败。",CueProblem);
+            if(InterlockedCompareExchange(&v->output,0,0)){
+                W cells;
+                for(int i=0;i<(displayMode==20?20:40);++i)cells+=wchar_t(0x2800+v->page[i]);
+                InterlockedExchange(&v->output,0);
+                SetWindowTextW(line,cells.c_str());
+                NotifyWinEvent(EVENT_OBJECT_VALUECHANGE,line,OBJID_CLIENT,CHILDID_SELF);
+            }
+        }
         illustrations::Image next;
         if(loader.take(next)>0&&next.path==picturePath&&!next.pixels.empty()){
             picture=std::move(next);layout();InvalidateRect(illustration,nullptr,TRUE);
@@ -14,6 +60,16 @@
             dots.reset();
             if(state==Device::Failed)say(L"点显消息未发送，请检查读屏软件。当前文字可从下方读取。");
         }
+    }
+    void sendText(const W& text){
+        if(!tactile||lastLine==text)return;
+        lastLine=text;
+        if(display.process){display.set(text);return;}
+        SetWindowTextW(line,text.c_str());
+        SendMessageW(line,EM_SETSEL,0,0);
+        NotifyWinEvent(EVENT_OBJECT_VALUECHANGE,line,OBJID_CLIENT,CHILDID_SELF);
+        if(!text.empty()&&daisy::plainFile(root+L"nvdaControllerClient32.dll"))
+            dots.braille(text);
     }
     void follow(){
         W text,path,alt;
@@ -32,19 +88,9 @@
                 });
             }
         }
-        if(tactile&&lastLine!=text){
-            lastLine=text;SetWindowTextW(line,text.c_str());
-            SendMessageW(line,EM_SETSEL,0,0);
-            NotifyWinEvent(EVENT_OBJECT_VALUECHANGE,line,OBJID_CLIENT,CHILDID_SELF);
-            if(!text.empty()&&daisy::plainFile(root+L"nvdaControllerClient32.dll"))
-                dots.braille(text);
-        }
+        sendText(text);
     }
-    void toggleBraille(){
-        tactile=!tactile;lastLine.clear();dots.reset();layout();
-        if(tactile){follow();SetFocus(line);say(L"点显跟随已开启，请使用读屏软件读取当前文字。");}
-        else{SetFocus(body);say(L"点显跟随已关闭。");}
-    }
+    void toggleBraille(){setDisplay(2);}
     void legacyReader(){
         if(!dynamic()||publication.loose){say(L"请先打开 DAISY 教材。");return;}
         wchar_t path[MAX_PATH]{};

@@ -87,10 +87,11 @@
         if(id>0&&id<=size()&&path==publication.source)select(id-1,true);
     }
     void refreshHome(){
+        groupBooks();
         if(!home)return;
         for(int i:{FileOptions,Overflow})if(auto b=GetDlgItem(home,i))DestroyWindow(b);
         for(int i=0;i<12;++i)if(auto b=GetDlgItem(home,ShelfBase+i))DestroyWindow(b);
-        strip=106;groupBooks();
+        strip=106;
         auto& top=treeRoot.children;
         size_t count=std::min<size_t>(12,top.size());
         for(size_t i=0;i<count;++i)strip=std::max(strip,std::min(280,30+19*int(top[i].label.size())));

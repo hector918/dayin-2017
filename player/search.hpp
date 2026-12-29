@@ -21,7 +21,13 @@ inline W spokenFolder(W s){
 struct Hit {int book=-1,row=-1; W key;};
 struct Index {
     struct Name {W text;int book,row;};
-    std::vector<Name> names;
+    std::vector<Name> names,tracks;
+    static W trackQuery(const W& speech){
+        auto q=clean(speech);
+        for(auto p:{L"我要听",L"我想听",L"请播放",L"播放",L"听一下",L"搜索",L"查找",L"听"})
+            if(q.rfind(p,0)==0){q.erase(0,wcslen(p));break;}
+        return q.size()>2&&q.rfind(L"曲目",0)==0?q.substr(2):W{};
+    }
     bool incomplete=false;
     size_t bytes=0;
     void addBook(const daisy::Book& b,int book,const std::atomic<bool>& cancel){
@@ -52,6 +58,10 @@ struct Index {
             if(first<0)first=i;
             W title=clean(e.key);
             add(title,i);entryNames.insert(title);
+            if(b.loose&&!title.empty()&&title.size()<=256){
+                if(bytes+80+2*title.size()>16*1024*1024)throw daisy::Error();
+                tracks.push_back({title,book,i});bytes+=80+2*title.size();
+            }
             if(!title.empty()){
                 if(e.parent>=0)add(clean(b.entries[e.parent].key)+title,i);
                 for(auto& f:folders)add(f+title,i);
@@ -68,7 +78,12 @@ struct Index {
             // A folder named after a heading is the same spoken destination.
             // Prefer the actual heading over a manufactured "first row" alias.
             int heading=b.legacy&&b.entries.size()>1&&b.entries[1].first>=0?1:first;
-            for(auto& f:folders)if(!entryNames.count(f))add(f,heading);
+            std::set<W> keys;
+            for(auto& f:folders){
+                if(!entryNames.count(f))keys.insert(f);
+                if(!b.loose)for(auto& g:folders)if(f!=g&&!entryNames.count(f+g))keys.insert(f+g);
+            }
+            for(auto& key:keys)add(key,heading);
             W title=clean(b.title);
             if(!entryNames.count(title))add(title,first);
         }
@@ -90,6 +105,10 @@ struct Index {
         }),names.end());
     }
     Hit find(const W& speech)const{
+        auto q=trackQuery(speech);
+        if(!q.empty()){
+            for(auto& t:tracks)if(t.text.find(q)!=W::npos)return {t.book,t.row,t.text};
+        }
         bool tied=false;
         int pos=matchTitle(speech,int(names.size()),[&](int i)->const W&{return names[i].text;},true,&tied);
         if(pos<0)return {tied?-2:-1,-1,{}};

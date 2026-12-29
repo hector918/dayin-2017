@@ -1,9 +1,9 @@
 @echo off
 setlocal
 pushd "%~dp0" || exit /b 1
-set "report=%TEMP%\Dayin-R23.txt"
+set "report=%TEMP%\Dayin-R26.txt"
 (
-echo Dayin R2.5 - environment and file check
+echo Dayin R2.6 - environment and file check
 "support\check32.exe"
 echo Model folders in preference order. Absent folders are optional.
 for %%M in (small base) do (

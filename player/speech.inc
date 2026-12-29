@@ -8,7 +8,7 @@
         std::shared_ptr<library::Index> index;
         library::Hit hit;
         daisy::Book book;
-        W alternatives;
+        std::vector<W> alternatives;
     };
     Background<Result> lookup;
     ULONGLONG queryStart=0;
@@ -17,7 +17,7 @@
     void failed(const wchar_t* reason,int id){
         recording=false;mic.reset();
         say(reason,id);
-        if(interrupted.paused){pausedAt=interrupted.frame;pausedFull=interrupted.full;interrupted={};}
+        if(interrupted.paused){paused=true;pausedAt=interrupted.frame;pausedFull=interrupted.full;interrupted={};}
         resumeWhenQuiet=interrupted.row>=0;
     }
     void begin(){
@@ -26,7 +26,7 @@
             say(L"未安装识别模型，请用左右键。",CueFail);return;
         }
         Resume resume=interrupted;
-        if(pausedAt)resume={current,segment,pausedFull,pausedAt,true};
+        if(paused)resume={current,segment,pausedFull,pausedAt,true};
         if(playback.process||deviceLost){
             if(pendingSection>=0)resume={pendingSection,pendingPart,true,0};
             else if(segment>=0)resume={current,segment,playing,playback.position};
@@ -41,29 +41,27 @@
         W cmd=library::clean(input);
         auto r=interrupted;
         if(cmd==L"书架"||cmd==L"教材目录"){
-            W names=L"书架。";
-            int count=0;
-            for(auto& group:treeRoot.children){
-                if(++count>12||names.size()>210){names+=L"还有更多。";break;}
-                names+=group.label.substr(0,36)+L"。";
-            }
-            stop();narrate(names,CueNoVoice,true);
+            std::vector<W> names;
+            for(auto& group:treeRoot.children)names.push_back(group.label);
+            stop();readNames(L"书架。",names);
         }else if(cmd==L"目录"||cmd==L"朗读目录"||cmd==L"听目录"){
-            auto text=directoryText();stop();narrate(text,CueNoVoice,true);
+            readDirectory();
         }else if(cmd==L"暂停"){
             stop();
-            if(r.row>=0){current=r.row;segment=r.part;pausedAt=r.frame;pausedFull=r.full;showText();}
+            if(r.row>=0){current=r.row;segment=r.part;paused=true;pausedAt=r.frame;pausedFull=r.full;showText();}
             say(L"已暂停。",CuePause);
         }else if(cmd==L"上一首"||cmd==L"下一首"){
             interrupted={};changeTrack(cmd==L"上一首"?-1:1);
         }else if(cmd==L"播放"||cmd==L"开始"||cmd==L"继续"){
-            if(r.row>=0)select(r.row,true,r.part,r.frame);
+            if(r.row>=0)select(r.row,cmd==L"继续"?r.full:true,r.part,r.frame);
             else select(current,true,segment,pausedAt);
         }else return false;
         return true;
     }
     void search(W speech){
         if(dynamic()&&voiceCommand(speech))return;
+        cancelSpeech();prompt.reset();
+        if(speakFolder(speech))return;
         queryStart=GetTickCount64();
         auto shelf=paths;
         auto cached=index;
@@ -76,10 +74,12 @@
             if(cancel)return;
             result.hit=result.index->find(speech);
             if(result.hit.book==-2){
-                std::set<W> choices;
+                std::map<std::pair<int,int>,W> choices;
                 for(auto& n:result.index->names){
                     if(cancel)return;
                     if(matchTitle(speech,1,[&](int)->const W&{return n.text;},true)<0)continue;
+                    auto dest=std::make_pair(n.book,n.row);
+                    if(choices.count(dest))continue;
                     W path=daisy::folder(shelf.at(n.book)),label=n.text;
                     for(int depth=0;depth<3&&!path.empty();++depth){
                         path.pop_back();
@@ -89,14 +89,9 @@
                         if(!name.empty()&&label.find(name)==W::npos)label=name+label;
                         path=daisy::folder(path);
                     }
-                    choices.insert(label);
-                    if(choices.size()==8)break;
+                    choices.emplace(dest,label.substr(0,120));
                 }
-                if(!choices.empty()){
-                    result.alternatives=L"有同名内容。";
-                    for(auto& name:choices)result.alternatives+=name.substr(0,32)+L"。";
-                    result.alternatives+=L"请加上期数或上级目录名再说。";
-                }
+                for(auto& item:choices)result.alternatives.push_back(std::move(item.second));
             }
             if(result.hit.book<0)return;
             // Verify the exact alias after reopening a possibly swapped disc.
@@ -111,7 +106,14 @@
     void speechTick(){
         auto now=GetTickCount64();
         auto state=prompt.poll(now);
-        if(state==Device::Done||state==Device::Failed)prompt.reset();
+        if(state==Device::Done||state==Device::Failed){
+            if(sequencing&&(state==Device::Failed||(prompt.view&&prompt.view->fallbackUsed)))phrases.clear();
+            prompt.reset();
+        }
+        auto m=menuVoice.poll(now);
+        if(m==Device::Done||m==Device::Failed)menuVoice.reset();
+        pumpSpeech();
+        if(sequencing&&greetingWait)return;
         if(greetingWait&&!prompt.process){
             greetingWait=false;announce(current,segment,greetingFull);
         }
@@ -150,14 +152,16 @@
             index=std::move(found.index);
             if(found.hit.book==-2){
                 failed(L"有同名内容，请加上期数或上级目录名。",found.alternatives.empty()?CueAmbiguous:0);
-                if(!found.alternatives.empty())narrate(found.alternatives,CueAmbiguous);
+                if(prompts&&!found.alternatives.empty())readNames(L"有同名内容。",found.alternatives,true);
             }
             else if(found.hit.book<0){
                 if(index->incomplete)failed(L"部分教材无法查找。",CueLimit);
                 else failed(L"没听清，请重试。",CueAgain);
             }else{
-                install(found.book,found.hit.row);present();
-                refreshMenu();
+                auto title=found.book.entries.at(found.hit.row).title;
+                stop();
+                pendingBook=std::make_unique<daisy::Book>(std::move(found.book));pendingRow=found.hit.row;
+                queueText(prompts?L"准备播放"+title:W{},CueNoVoice);
             }
         }
     }

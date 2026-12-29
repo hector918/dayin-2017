@@ -3,12 +3,12 @@
         if(!daisy::plainFile(path))return {};
         Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
         if(file.get()==INVALID_HANDLE_VALUE){file.release();return {};}
-        char buf[2048];DWORD n=0;
+        char buf[32768];DWORD n=0;
         if(!ReadFile(file.get(),buf,sizeof(buf),&n,nullptr)||!n)return {};
-        wchar_t text[2048];
+        wchar_t text[32768];
         for(auto cp:{65001,936}){
-            int len=MultiByteToWideChar(cp,MB_ERR_INVALID_CHARS,buf,n,text,2048);
-            if(len)return daisy::trim(W(text,len).substr(text[0]==0xfeff?1:0,512));
+            int len=MultiByteToWideChar(cp,MB_ERR_INVALID_CHARS,buf,n,text,32768);
+            if(len)return daisy::trim(W(text,len).substr(text[0]==0xfeff?1:0));
         }
         return {};
     }
